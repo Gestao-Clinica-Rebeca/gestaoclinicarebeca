@@ -254,6 +254,16 @@ async function excluirDe(tabela, id) {
    ===================================================================== */
 let eventoInstalar = null;
 window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); eventoInstalar = e; });
+/* passo a passo de instalação conforme o navegador */
+function comoInstalar() {
+  const ua = navigator.userAgent;
+  if (ehIOS()) {
+    if (/CriOS/i.test(ua)) return 'No Chrome, toque no botão Compartilhar (quadrado com seta, na barra de endereço) e depois em "Adicionar à Tela de Início".';
+    if (/FxiOS|EdgiOS/i.test(ua)) return 'Toque em Compartilhar e depois em "Adicionar à Tela de Início".';
+    return 'No Safari, toque em Compartilhar e depois em "Adicionar à Tela de Início".';
+  }
+  return eventoInstalar ? 'Toque em Instalar: fica como um aplicativo.' : 'No menu do navegador (⋮), toque em "Instalar app" ou "Adicionar à tela inicial".';
+}
 const instalado = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 
 function telaInicio() {
@@ -272,7 +282,7 @@ function telaInicio() {
     <span class="linha-flex"><button class="btn pequeno primario" data-acao="backup">Fazer backup</button><a class="btn pequeno secundario" href="${esc(window.CLINICA_NOVO_ENDERECO)}">Abrir o novo</a></span></div>`);
   if (window.CLINICA_DEMO) faixas.push('<div class="faixa alerta"><p><strong>Prévia com dados de exemplo</strong>Pacientes e valores são fictícios. Pode lançar, editar e apagar à vontade: fica só neste navegador.</p></div>');
   else if (!window.CLINICA_NOVO_ENDERECO && !instalado() && !E.aj.instalarDispensado) {
-    faixas.push(`<div class="faixa suave"><p><strong>Instale na tela inicial</strong>${ehIOS() ? 'No Safari, toque em Compartilhar e depois em "Adicionar à Tela de Início". Assim os dados ficam guardados com segurança.' : 'Fica como um aplicativo e os dados ficam guardados com segurança.'}</p>
+    faixas.push(`<div class="faixa suave"><p><strong>Instale na tela inicial</strong>${comoInstalar()} Assim os dados ficam guardados com segurança.</p>
       ${eventoInstalar ? '<button class="btn pequeno primario" data-acao="instalar">Instalar</button>' : ''}<button class="icone-btn" data-acao="dispensar-instalar" aria-label="Dispensar">${SVG_X}</button></div>`);
   }
   if (temDados && !window.CLINICA_DEMO) {
@@ -548,7 +558,8 @@ function formAtendimento(dados = {}, fila = null) {
   abrirFolha(`${topoFolha(editando ? 'Editar atendimento' : 'Atendimento', passo || (a.origem ? `"${esc(a.origem)}"` : ''))}
     <label class="campo"><span>Paciente</span><input id="a-nome" list="lista-pac" value="${esc(nomeInicial)}" autocomplete="off" autocapitalize="words" placeholder="Nome do paciente"></label>
     <datalist id="lista-pac">${ativos(E.pacientes).map(x => `<option value="${esc(x.nome)}">`).join('')}</datalist>
-    <label class="campo"><span>WhatsApp <small id="a-pac-info" style="font-weight:400"></small></span><input id="a-tel" type="tel" inputmode="tel" value="${esc(telefoneBonito(telInicial))}" placeholder="(27) 99999-9999"></label>
+    <label class="campo"><span>WhatsApp <small id="a-pac-info" style="font-weight:400"></small></span><input id="a-tel" type="tel" inputmode="tel" value="${esc(telefoneBonito(telInicial))}" placeholder="(27) 99999-9999">
+      ${navigator.contacts?.select ? '<button type="button" class="btn pequeno secundario mt" id="a-contato">📇 Pegar dos contatos</button>' : '<span class="ajuda">Dica: copie o número no WhatsApp ou nos Contatos e cole aqui.</span>'}</label>
     <div class="dupla">
       <label class="campo"><span>Procedimento</span><select id="a-proc">${opcoesProcedimentos(a.procedimento)}</select></label>
       <label class="campo"><span>Data</span><input id="a-data" type="date" value="${a.data}"></label>
@@ -611,6 +622,16 @@ function formAtendimento(dados = {}, fila = null) {
       infoRetorno();
     });
     el('a-nome').oninput = infoPac; el('a-valor').oninput = infoTaxa; el('a-taxa').oninput = infoTaxa;
+    /* Android: escolhe o contato da agenda do celular (o iPhone não permite isso em apps da web) */
+    if (el('a-contato')) el('a-contato').onclick = async () => {
+      try {
+        const [c] = await navigator.contacts.select(['name', 'tel'], { multiple: false });
+        if (!c) return;
+        if (c.name?.[0] && !el('a-nome').value.trim()) el('a-nome').value = c.name[0];
+        if (c.tel?.[0]) el('a-tel').value = telefoneBonito(c.tel[0].replace(/\D/g, '').replace(/^55(?=\d{10,11}$)/, ''));
+        infoPac();
+      } catch { aviso('Não deu para abrir os contatos. Digite ou cole o número.'); }
+    };
     infoPac(); infoRetorno(); infoTaxa();
     widgetAnexos(f, existentes, novos);
     if (!nomeInicial) setTimeout(() => el('a-nome').focus(), 300);
@@ -1031,7 +1052,7 @@ function telaAjustes() {
 
     <div class="secao"><h2>Sobre</h2></div>
     <div class="cartao pad"><p class="nota">Clínica · versão 1 (MVP). Os dados ficam só neste aparelho, guardados pelo navegador.
-      ${instalado() ? 'App instalado na tela inicial ✓' : ehIOS() ? 'Instale: Safari → Compartilhar → Adicionar à Tela de Início.' : 'Instale pelo menu do navegador → Instalar app.'}</p></div>
+      ${instalado() ? 'App instalado na tela inicial ✓' : comoInstalar()}</p></div>
   `;
 }
 function montarAjustes() {
