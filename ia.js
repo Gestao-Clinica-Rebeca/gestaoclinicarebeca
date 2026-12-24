@@ -24,7 +24,7 @@ const ESQUEMA = {
       items: {
         type: 'object',
         additionalProperties: false,
-        required: ['tipo', 'descricao', 'valor', 'data', 'vencimento', 'categoria', 'status', 'paciente', 'telefone', 'procedimento', 'pagamento', 'parcelas', 'retorno'],
+        required: ['tipo', 'descricao', 'valor', 'data', 'vencimento', 'categoria', 'status', 'paciente', 'telefone', 'procedimento', 'pagamento', 'parcelas', 'entradaPct', 'quantidade', 'retorno'],
         properties: {
           tipo: { type: 'string', enum: ['atendimento', 'despesa'] },
           descricao: texto,
@@ -38,6 +38,8 @@ const ESQUEMA = {
           procedimento: texto,
           pagamento: texto,
           parcelas: { type: ['integer', 'null'] },
+          entradaPct: { type: ['number', 'null'] },
+          quantidade: { type: ['number', 'null'] },
           retorno: texto
         }
       }
@@ -61,7 +63,9 @@ Campos:
 - categoria (só despesa), um destes ids: ${CATEGORIAS.map(c => `${c.id} (${c.nome})`).join('; ')}.
 - descricao (só despesa): curta, com o fornecedor quando houver. Ex.: "Toxina botulínica, Dental Cremer".
 - procedimento (só atendimento), um destes ids: ${procedimentos.map(p => `${p.id} (${p.nome})`).join('; ')}.
-- pagamento, um destes ids ou null: ${PAGAMENTOS.map(p => p.id).join(', ')}. parcelas: número de parcelas no cartão, ou null.
+- pagamento, um destes ids ou null: ${PAGAMENTOS.map(p => p.id).join(', ')}. parcelas: número de parcelas no cartão de crédito (1 a 10) ou número de boletos, ou null. Cartão sem parcelas = credito com parcelas 1.
+- entradaPct (só atendimento): % de entrada paga no Pix ou dinheiro quando o resto vai em boleto ou cartão (ex.: "30% de entrada" = 30); senão null.
+- quantidade (só despesa): quantas embalagens foram compradas ("3 frascos" = 3); senão null.
 - paciente: nome como ela falou; telefone: só dígitos com DDD, ou null.
 - retorno: AAAA-MM-DD só se ela disser quando o paciente deve voltar; senão null.
 Uma frase pode ter vários lançamentos ("paguei 1.200 de aluguel e 450 de condomínio" = 2 despesas).
@@ -108,11 +112,11 @@ function limpar(itens, procedimentos) {
     if (i.tipo === 'atendimento') {
       const proc = procs.get(i.procedimento);
       return { tipo: 'atendimento', ...base, paciente: i.paciente || null, telefone: (i.telefone || '').replace(/\D/g, '') || null,
-        procedimento: proc ? proc.id : null, area: proc?.area || null, parcelas: i.parcelas || null,
+        procedimento: proc ? proc.id : null, area: proc?.area || null, parcelas: i.parcelas || null, entradaPct: i.entradaPct > 0 && i.entradaPct < 100 ? i.entradaPct : null,
         status: i.status === 'a_receber' ? 'a_receber' : 'recebido', retorno: dataOk(i.retorno) };
     }
     return { tipo: 'despesa', ...base, descricao: i.descricao || '', categoria: cats.has(i.categoria) ? i.categoria : 'outros',
-      vencimento: dataOk(i.vencimento), status: i.status === 'a_pagar' ? 'a_pagar' : 'pago' };
+      vencimento: dataOk(i.vencimento), status: i.status === 'a_pagar' ? 'a_pagar' : 'pago', quantidade: i.quantidade > 0 ? i.quantidade : null };
   });
 }
 

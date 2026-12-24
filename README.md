@@ -19,7 +19,11 @@ Não tem servidor. Os dados ficam **só no celular dela**, e o backup é um arqu
 | Ver quem precisa de retorno | **Início**. Retornos de hoje e atrasados, com o botão **WhatsApp** e a mensagem pronta. |
 | Mudar a data de um retorno | No retorno, toque em **⋯ → Mudar a data**. Também dá para editar no atendimento. |
 | Ser avisada com o app fechado | **⋯ → Pôr na agenda do celular**. No iPhone baixa um .ics; no Android abre o Google Agenda. |
-| Ver se está valendo a pena | **Resumo**. Lucro, margem, ponto de equilíbrio ("faltam X atendimentos"), procedimentos, para onde foi o dinheiro e os últimos 6 meses. |
+| Saber quanto tem de cada insumo | **Estoque**. Comece tocando em cada item → **Contei o estoque**. Compras (+ → Compra para o estoque, ou "comprei 2 frascos de botox por 3.000") somam; o material de cada atendimento desconta. Avisa quando chega no mínimo. |
+| Saber quanto cobrar | **Preços**. Hora clínica (custos fixos + pró-labore ÷ horas do mês), custo de cada procedimento (ficha de material + tempo), preço sugerido no Pix e em 10x, e a faixa do mercado (acessível e premium). |
+| Lançar cartão parcelado ou boleto | No atendimento: **Crédito** com 1x a 10x (taxa de cada parcela) ou **Boleto** com nº de boletos e entrada de 30% no Pix. A taxa sai em R$ e o lucro já vem líquido. |
+| Dividir o lucro | **Finanças → Resumo → Divisão do lucro**: pró-labore, reinvestimento, cursos (em % ou R$) e reserva. Cursos sugeridos pelo histórico. |
+| Ver se está valendo a pena | **Finanças → Resumo**. Lucro, margem, ponto de equilíbrio ("faltam X atendimentos"), procedimentos, para onde foi o dinheiro e os últimos 6 meses. |
 | Mandar para o contador | **Lançamentos** ou **Resumo → Baixar planilha do mês** (CSV que abre no Excel). |
 | Não perder nada | **Ajustes → Fazer backup**, toda semana. A tela inicial avisa quando passa de 7 dias. |
 
@@ -27,10 +31,14 @@ Não tem servidor. Os dados ficam **só no celular dela**, e o backup é um arqu
 
 ```
 Receita (valor cobrado nos atendimentos do mês)
-− Taxas da maquininha (% por forma de pagamento, em Ajustes)
-− Despesas do mês (menos "Retirada pessoal", que aparece à parte)
+− Taxas: crédito 1x 3,59% … 10x 12,18% sobre o que não foi entrada; débito %; R$ 2,50 por boleto
+− Custos fixos (aluguel, condomínio, contas…) e variáveis (insumos, laboratório, marketing…)
 = Lucro líquido          Margem = lucro ÷ receita
+  → dividido em pró-labore, reinvestimento, cursos e reserva
 ```
+
+Pró-labore, cursos e reinvestimento **não** contam como custo: saem do lucro e aparecem na divisão.
+A taxa de cada atendimento é guardada em R$ no dia do lançamento; mudar as taxas em Ajustes vale para os próximos.
 
 O mês é o da **data** do atendimento ou da despesa, não a do pagamento. Uma venda parcelada entra inteira no mês do atendimento.
 O vencimento serve para a lista de contas a pagar.

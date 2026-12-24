@@ -22,8 +22,18 @@ Toda decisão nova entra aqui, com data e porquê. Antes de construir, a arquite
 | nov/2026 | **Endereço próprio:** o app mora na organização Gestao-Clinica-Rebeca (`gestao-clinica-rebeca.github.io/gestaoclinicarebeca/`) | Dados do navegador são separados por origem, não por pasta. No endereço antigo (`freddalla.github.io/Site/clinica/`), o site da Rebeca e o Dipa dividiriam a origem com os dados de saúde. O endereço antigo agora leva para o novo. |
 | nov/2026 | Títulos em EB Garamond | A Cormorant Garamond servida pelo Google Fonts desloca os acentos no Chrome. |
 | nov/2026 | Apagar paciente **anonimiza** (nome, telefone e observação) e mantém os valores | Atende ao pedido de exclusão (LGPD) sem quebrar as contas. |
+| dez/2026 | **Estoque calculado, não guardado**: saldo = compras ligadas ao insumo − material dos atendimentos + acertos de contagem | O saldo sempre bate com os lançamentos, e a sincronização futura não precisa resolver conflito de "saldo". Compra continua sendo despesa (uma coisa só para lançar). |
+| dez/2026 | Insumo tem **embalagem e unidade de uso** (frasco de 100 U de toxina) e custo pela média das compras | Toxina é comprada por frasco e gasta em unidades; sem isso o custo por procedimento fica errado. |
+| dez/2026 | **Taxas da maquininha da Rebeca**: crédito 1x 3,59% até 10x 12,18%, boleto R$ 2,50 cada, entrada de 30% no Pix sem taxa; débito 1,5% provisório | Valores passados por ela. A taxa é gravada em R$ no atendimento, para o histórico não mudar quando a taxa mudar. |
+| dez/2026 | **Pró-labore, cursos e reinvestimento saem do lucro**, não do custo; nova categoria "Reinvestimento" | Ela quer ver o lucro real da clínica e depois decidir quanto se pagar e quanto reinvestir. |
+| dez/2026 | **Precificação por hora clínica**: (fixos + pró-labore) ÷ horas do mês × tempo + material, ÷ (1 − imposto − margem) | Método usado em odontologia (custo da hora clínica). Mostra também o preço em 10x que deixa o mesmo líquido. |
+| dez/2026 | Referências de mercado como **faixas acessível/premium**, com fonte e "estimativa" onde não há fonte de 2026 | Pesquisa achou pouco dado confiável (sem tabela oficial; VRPO 2026 não encontrada). Melhor declarar a incerteza que inventar precisão. |
+| dez/2026 | Cursos sugeridos por **regras explicadas** (mais feito, mais receita, melhor lucro por hora, próximo passo, segurança) | Ela entende o porquê de cada sugestão; não depende de IA. |
+| dez/2026 | Aba **Finanças** junta Resumo e Lançamentos; barra com Início, Pacientes, Finanças, +, Estoque, Preços | Seis destinos não cabem como abas separadas num celular. |
+| dez/2026 | Mensagem de retorno continua **um toque por paciente** (wa.me), sem envio automático | Envio automático exige a API oficial do WhatsApp Business (Meta), servidor, modelos aprovados e custo por mensagem. Fica para a fase 2. |
 
 ## Perguntas em aberto
 
 1. **Carnê-leão / livro-caixa.** Se ela atende como pessoa física, o carnê-leão pede o CPF de quem pagou. Vale perguntar ao contador antes de acrescentar o campo.
-2. **Fase 2:** sincronização em nuvem (por exemplo, Supabase com criptografia), lembrete automático por notificação e margem por procedimento com custo do insumo (unidades de toxina por paciente).
+2. **Fase 2:** sincronização em nuvem (por exemplo, Supabase com criptografia), lembrete automático por notificação envio automático pela API do WhatsApp Business.
+3. **Taxa do débito** da maquininha (está 1,5% provisório) e **imposto** (Simples? carnê-leão?) para a precificação.

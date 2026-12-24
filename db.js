@@ -4,8 +4,8 @@
    para a sincronização em nuvem da fase 2 não exigir migração.
    ===================================================================== */
 const NOME = 'clinica-rebeca';
-const VERSAO = 1;
-export const TABELAS = ['pacientes', 'atendimentos', 'despesas', 'fixos', 'anexos', 'ajustes'];
+const VERSAO = 2; // v2: estoque (insumos e acertos de contagem)
+export const TABELAS = ['pacientes', 'atendimentos', 'despesas', 'fixos', 'anexos', 'ajustes', 'insumos', 'movimentos'];
 
 let conexao;
 function abrir() {
@@ -183,7 +183,7 @@ export async function restaurarBackup(dados) {
 /* Só para a prévia de demonstração: esvazia as tabelas de dados (não toca nos ajustes) */
 export async function esvaziarDados() {
   const db = await abrir();
-  for (const t of ['pacientes', 'atendimentos', 'despesas', 'fixos', 'anexos']) {
+  for (const t of ['pacientes', 'atendimentos', 'despesas', 'fixos', 'anexos', 'insumos', 'movimentos']) {
     await new Promise((ok, erro) => { const tr = db.transaction(t, 'readwrite'); tr.objectStore(t).clear(); tr.oncomplete = ok; tr.onerror = () => erro(tr.error); });
   }
 }

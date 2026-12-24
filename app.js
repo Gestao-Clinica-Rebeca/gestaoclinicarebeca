@@ -6,33 +6,81 @@
 import * as db from './db.js';
 import {
   CATEGORIAS, CATEGORIA, PROCEDIMENTOS_PADRAO, AREAS, PAGAMENTOS, FIXOS_PADRAO, MENSAGEM_PADRAO,
+  INSUMOS_PADRAO, REFERENCIAS, TARIFAS_PADRAO, DIVISAO_PADRAO, nomePagamento, taxaCredito, calcularTaxa, taxaDe,
+  saldoEstoque, custoUnidade, horaClinica, precificar, dividirLucro, sugerirCursos,
   brl, brlCurto, pct, numeroDe, hoje, somaDias, somaMeses, diasEntre, mesDe, nomeMes, nomeMesCurto, somaMesYM,
   dataCurta, dataLonga, quando, textoPrazo, semAcento, primeiroNome, telefoneWhats, telefoneBonito, contasDoMes, dataDe
 } from './dados.js';
 import { interpretar } from './interpretador.js';
 
 /* ---------- estado ---------- */
-const E = { pacientes: [], atendimentos: [], despesas: [], fixos: [], anexos: [], aj: {} };
+const E = { pacientes: [], atendimentos: [], despesas: [], fixos: [], anexos: [], insumos: [], movimentos: [], aj: {} };
 const UI = { mesLanc: mesDe(hoje()), mesResumo: mesDe(hoje()), filtroLanc: 'tudo', buscaPac: '', filtroPac: 'todos' };
 const AJ_PADRAO = {
   procedimentos: PROCEDIMENTOS_PADRAO,
-  taxas: Object.fromEntries(PAGAMENTOS.map(p => [p.id, p.taxa])),
+  tarifas: TARIFAS_PADRAO,
+  preco: { horasMes: 120, impostoPct: 0, margemPct: 30 },
+  divisao: { ...DIVISAO_PADRAO, proLabore: { modo: 'R$', valor: 0 } },
   mensagem: MENSAGEM_PADRAO,
   iaLigada: false, chaveIA: '', senhaBackup: '', ultimoBackup: null, pinHash: null,
-  instalarDispensado: false, fixosIniciados: false
+  instalarDispensado: false, fixosIniciados: false, insumosIniciados: false
 };
 const ativos = lista => lista.filter(x => !x.excluido);
 const procs = () => E.aj.procedimentos.filter(p => !p.oculto);
 const proc = id => E.aj.procedimentos.find(p => p.id === id) || { id, nome: id || 'Atendimento', area: 'odonto', retornoDias: 180 };
 const paciente = id => E.pacientes.find(p => p.id === id) || { nome: 'Paciente', telefone: '' };
 const anexosDe = donoId => E.anexos.filter(a => a.donoId === donoId && !a.excluido);
+/* estoque */
+const insumos = () => ativos(E.insumos).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+const insumo = id => E.insumos.find(i => i.id === id);
+const saldo = i => saldoEstoque(i, E);
+const custoDe = i => custoUnidade(i, E.despesas);
+const custoInsumo = id => { const i = insumo(id); return i && !i.excluido ? custoDe(i).valor : 0; };
+const fmtQtd = n => (Math.round((Number(n) || 0) * 100) / 100).toLocaleString('pt-BR', { maximumFractionDigits: 2 });
+const textoSaldo = i => {
+  const s = saldo(i);
+  const emb = i.porEmbalagem > 1 ? ` · ${fmtQtd(s / i.porEmbalagem)} ${i.embalagem}${Math.abs(s / i.porEmbalagem) === 1 ? '' : 's'}` : '';
+  return `${fmtQtd(s)} ${i.unidade}${emb}`;
+};
+/* só avisa de itens que ela já começou a controlar (contou, comprou ou usou) */
+const acabando = () => insumos().filter(i => temMovimento(i) && saldo(i) <= (i.minimo || 0));
+const temMovimento = i => E.despesas.some(d => !d.excluido && d.insumoId === i.id) || E.movimentos.some(m => !m.excluido && m.insumoId === i.id) || E.atendimentos.some(a => !a.excluido && (a.insumos || []).some(u => u.id === i.id));
+/* insumo pelo texto ("3 frascos de botox" → toxina) */
+function acharInsumo(texto) {
+  const t = semAcento(texto);
+  let melhor = null, tam = 0;
+  for (const i of insumos()) for (const k of [...(i.chaves || []), semAcento(i.nome)]) if (k && k.length > tam && t.includes(semAcento(k))) { melhor = i; tam = k.length; }
+  return melhor;
+}
+/* precificação */
+function fixosDoMes() {
+  const lista = ativos(E.fixos).reduce((s, f) => s + (Number(f.valor) || 0), 0);
+  /* o maior entre a lista de fixos, o que já foi lançado este mês e o mês passado */
+  const este = contasDoMes(mesDe(hoje()), E.atendimentos, E.despesas).fixas;
+  const ant = contasDoMes(somaMesYM(mesDe(hoje()), -1), E.atendimentos, E.despesas).fixas;
+  const maior = Math.max(lista, este, ant);
+  return { valor: maior, origem: !maior ? 'sem' : maior === lista ? 'lista' : maior === este ? 'este' : 'mes' };
+}
+const proLaboreMeta = () => E.aj.divisao.proLabore?.modo === 'R$' ? Number(E.aj.divisao.proLabore.valor) || 0 : 0;
+function horaAtual() { return horaClinica({ fixos: fixosDoMes().valor, proLabore: proLaboreMeta(), horasMes: E.aj.preco.horasMes }); }
+function precoDe(p) {
+  const h = horaAtual();
+  return precificar(p, { custoInsumo, hora: h.comProLabore, impostoPct: E.aj.preco.impostoPct, margemPct: E.aj.preco.margemPct, tarifas: E.aj.tarifas });
+}
+const custoMaterialDe = a => (a.insumos || []).reduce((s, u) => s + (Number(u.qtd) || 0) * custoInsumo(u.id), 0);
 
 async function carregar() {
-  for (const t of ['pacientes', 'atendimentos', 'despesas', 'fixos', 'anexos']) E[t] = await db.todos(t);
+  for (const t of ['pacientes', 'atendimentos', 'despesas', 'fixos', 'anexos', 'insumos', 'movimentos']) E[t] = await db.todos(t);
   const ajustes = await db.todos('ajustes');
   E.aj = { ...AJ_PADRAO };
   for (const a of ajustes) E.aj[a.id] = a.valor;
-  /* procedimentos novos que vierem em versões futuras entram sem apagar os editados */
+  E.aj.tarifas = { ...TARIFAS_PADRAO, ...E.aj.tarifas };
+  E.aj.preco = { ...AJ_PADRAO.preco, ...E.aj.preco };
+  E.aj.divisao = { ...AJ_PADRAO.divisao, ...E.aj.divisao };
+  /* procedimentos novos que vierem em versões futuras entram sem apagar os editados;
+     campos novos (tempo, ficha de material) completam os já salvos */
+  const padrao = new Map(PROCEDIMENTOS_PADRAO.map(p => [p.id, p]));
+  E.aj.procedimentos = E.aj.procedimentos.map(p => ({ tempoMin: padrao.get(p.id)?.tempoMin ?? 45, ficha: padrao.get(p.id)?.ficha ?? [], ...p }));
   const ids = new Set(E.aj.procedimentos.map(p => p.id));
   for (const p of PROCEDIMENTOS_PADRAO) if (!ids.has(p.id)) E.aj.procedimentos.push(p);
 }
@@ -98,11 +146,14 @@ function confirmar(pergunta, { sim = 'Sim', perigo = false } = {}) {
 }
 
 /* ---------- navegação ---------- */
-const TELAS = { inicio: telaInicio, pacientes: telaPacientes, lancamentos: telaLancamentos, resumo: telaResumo, ajustes: telaAjustes };
+const TELAS = { inicio: telaInicio, pacientes: telaPacientes, lancamentos: telaLancamentos, resumo: telaResumo, estoque: telaEstoque, precos: telaPrecos, ajustes: telaAjustes };
+/* Resumo e Lançamentos ficam juntos na aba Finanças */
+const ABA_DE = { resumo: 'financas', lancamentos: 'financas' };
 function render() {
-  const aba = location.hash.slice(1) || 'inicio';
-  const fn = TELAS[aba] || telaInicio;
-  $$('.abas a').forEach(a => { if (a.dataset.aba === aba) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+  const aba = TELAS[location.hash.slice(1)] ? location.hash.slice(1) : 'inicio';
+  const fn = TELAS[aba];
+  const marcada = ABA_DE[aba] || aba;
+  $$('.abas a').forEach(a => { if (a.dataset.aba === marcada) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
   tela.innerHTML = fn();
   montarTela(aba);
   atualizarSelo();
@@ -232,6 +283,8 @@ function atualizarSelo() {
   const s = $('#selo-retornos');
   s.hidden = !n; s.textContent = n;
   try { n ? navigator.setAppBadge?.(n) : navigator.clearAppBadge?.(); } catch { /* sem selo no ícone */ }
+  const se = $('#selo-estoque'), nb = acabando().length;
+  if (se) { se.hidden = !nb; se.textContent = nb; }
 }
 
 /* ---------- salvar ---------- */
@@ -285,6 +338,8 @@ function telaInicio() {
     faixas.push(`<div class="faixa suave"><p><strong>Instale na tela inicial</strong>${comoInstalar()} Assim os dados ficam guardados com segurança.</p>
       ${eventoInstalar ? '<button class="btn pequeno primario" data-acao="instalar">Instalar</button>' : ''}<button class="icone-btn" data-acao="dispensar-instalar" aria-label="Dispensar">${SVG_X}</button></div>`);
   }
+  const baixos = acabando();
+  if (baixos.length) faixas.push(`<div class="faixa alerta"><p><strong>Estoque acabando</strong>${baixos.slice(0, 3).map(i => `${esc(i.nome)} (${esc(textoSaldo(i))})`).join(', ')}${baixos.length > 3 ? '…' : ''}</p><a class="btn pequeno secundario" href="#estoque">Ver</a></div>`);
   if (temDados && !window.CLINICA_DEMO) {
     const dias = E.aj.ultimoBackup ? diasEntre(E.aj.ultimoBackup.slice(0, 10), hoje()) : null;
     if (dias === null || dias >= 7) {
@@ -329,11 +384,12 @@ function htmlLancamento({ tipo, r }) {
   const clipe = anexosDe(r.id).length ? ' 📎' : '';
   if (tipo === 'atendimento') {
     const p = paciente(r.pacienteId), pr = proc(r.procedimento);
-    const pag = PAGAMENTOS.find(x => x.id === r.pagamento);
+    const pag = nomePagamento(r.pagamento);
+    const parc = r.parcelas > 1 ? ` ${r.parcelas}${r.pagamento === 'boleto' ? ' boletos' : 'x'}` : '';
     const st = r.status === 'a_receber' ? '<span class="pilula alerta">a receber</span>' : '';
     return `<button class="item" data-acao="editar-atendimento" data-id="${r.id}">
       <div class="item-icone receita">${ICONE_AREA[pr.area] || '🦷'}</div>
-      <div class="item-meio"><div class="item-titulo">${esc(p.nome)}${clipe}</div><div class="item-sub">${esc(pr.nome)}${pag ? ' · ' + esc(pag.nome) + (r.parcelas ? ` ${r.parcelas}x` : '') : ''} · ${dataCurta(r.data)}</div></div>
+      <div class="item-meio"><div class="item-titulo">${esc(p.nome)}${clipe}</div><div class="item-sub">${esc(pr.nome)}${pag ? ' · ' + esc(pag) + parc : ''} · ${dataCurta(r.data)}</div></div>
       <div class="item-fim"><span class="item-valor receita">+ ${brl(r.valor)}</span>${st}</div></button>`;
   }
   const cat = CATEGORIA[r.categoria] || CATEGORIA.outros;
@@ -362,6 +418,7 @@ function fixosPendentes(ym) {
   const mesmo = (f, d) => d.categoria === f.categoria && semAcento(d.descricao).includes(semAcento(f.descricao).split(' ')[0]);
   return ativos(E.fixos).filter(f => !feitos.has(f.id) && !doMes.some(d => !d.fixoId && mesmo(f, d)));
 }
+const abasFinancas = atual => `<div class="segmento abas-topo" role="tablist"><a href="#resumo" role="tab" aria-pressed="${atual === 'resumo'}">Resumo</a><a href="#lancamentos" role="tab" aria-pressed="${atual === 'lancamentos'}">Lançamentos</a></div>`;
 function telaLancamentos() {
   const ym = UI.mesLanc;
   const c = contasDoMes(ym, E.atendimentos, E.despesas);
@@ -382,6 +439,7 @@ function telaLancamentos() {
   for (const i of itens) { const g = grupos.at(-1); if (g && g.data === i.data) g.itens.push(i); else grupos.push({ data: i.data, itens: [i] }); }
   const pendFixos = fixosPendentes(ym);
   return `
+    ${abasFinancas('lancamentos')}
     ${emAberto ? `<h1 class="titulo">${f === 'a_pagar' ? 'Contas a pagar' : 'A receber'}</h1>` : navMes('mesLanc')}
     ${emAberto ? '' : `<div class="placar tres">
       <div><div class="rotulo"><i class="ponto receita"></i>Entrou</div><div class="valor" style="font-size:16px">${brlCurto(c.receita)}</div></div>
@@ -400,11 +458,11 @@ ACOES.filtrar = d => { UI.filtroLanc = d.filtro; render(); };
 /* Planilha (CSV) do mês, para o contador */
 ACOES.csv = d => {
   const ym = d.mes;
-  const linhas = [['Data', 'Tipo', 'Descrição', 'Categoria / procedimento', 'Valor', 'Taxa cartão', 'Situação', 'Pagamento', 'Vencimento']];
+  const linhas = [['Data', 'Tipo', 'Descrição', 'Categoria / procedimento', 'Valor', 'Taxa (cartão/boleto)', 'Situação', 'Pagamento', 'Vencimento']];
   const num = v => (Number(v) || 0).toFixed(2).replace('.', ',');
   for (const a of ativos(E.atendimentos).filter(x => mesDe(x.data) === ym)) {
-    linhas.push([dataLonga(a.data), 'Receita', paciente(a.pacienteId).nome, proc(a.procedimento).nome, num(a.valor), num((a.valor || 0) * (a.taxa || 0) / 100),
-      a.status === 'a_receber' ? 'A receber' : 'Recebido', PAGAMENTOS.find(p => p.id === a.pagamento)?.nome || '', '']);
+    linhas.push([dataLonga(a.data), 'Receita', paciente(a.pacienteId).nome, proc(a.procedimento).nome, num(a.valor), num(taxaDe(a)),
+      a.status === 'a_receber' ? 'A receber' : 'Recebido', nomePagamento(a.pagamento) + (a.parcelas > 1 ? ` ${a.parcelas}x` : '') + (a.entrada ? ` (entrada ${num(a.entrada)})` : ''), '']);
   }
   for (const x of ativos(E.despesas).filter(x => mesDe(x.data) === ym)) {
     linhas.push([dataLonga(x.data), 'Despesa', x.descricao || '', CATEGORIA[x.categoria]?.nome || '', num(x.valor), '', x.status === 'a_pagar' ? 'A pagar' : 'Pago', '', dataLonga(x.vencimento)]);
@@ -548,8 +606,13 @@ function formAtendimento(dados = {}, fila = null) {
   if (!a.procedimento) a.procedimento = procs()[0]?.id;
   let retornoManual = editando || !!a.retorno;
   if (!a.retorno && !editando) a.retorno = somaDias(a.data, proc(a.procedimento).retornoDias);
-  if (a.taxa === undefined) a.taxa = E.aj.taxas[a.pagamento] ?? 0;
+  if (a.pagamento === 'parcelado') a.pagamento = 'credito';
   if ((a.valor === null || a.valor === undefined) && proc(a.procedimento).valor) a.valor = proc(a.procedimento).valor;
+  if (a.entrada === undefined && a.entradaPct && a.valor) a.entrada = Math.round(a.valor * a.entradaPct) / 100;
+  /* material: o que foi salvo, ou a ficha do procedimento */
+  const fichaDe = id => (proc(id).ficha || []).filter(f => insumo(f.insumo) && !insumo(f.insumo).excluido).map(f => ({ id: f.insumo, qtd: f.qtd }));
+  let mat = editando ? (a.insumos || []).map(u => ({ ...u })) : fichaDe(a.procedimento);
+  let matMexido = editando;
   const existentes = editando ? anexosDe(a.id).map(x => ({ ...x })) : [];
   const novos = [...(a.anexosNovos || [])];
   const passo = fila && fila.itens.length > 1 ? `${fila.i + 1} de ${fila.itens.length}` : '';
@@ -567,9 +630,14 @@ function formAtendimento(dados = {}, fila = null) {
     <label class="campo campo-valor"><span>Valor cobrado (R$)</span><input id="a-valor" inputmode="decimal" value="${valorCampo(a.valor)}" placeholder="0,00"></label>
     <div class="campo"><span>Forma de pagamento</span><div class="opcoes" id="a-pag">${PAGAMENTOS.map(x => `<button type="button" class="chip" data-pag="${x.id}" aria-pressed="${a.pagamento === x.id}">${x.nome}</button>`).join('')}</div>
       <div class="dupla mt" id="a-parc-caixa">
-        <label class="campo"><span>Taxa da maquininha (%)</span><input id="a-taxa" inputmode="decimal" value="${String(a.taxa).replace('.', ',')}"></label>
-        <label class="campo" id="a-parc-campo"><span>Parcelas</span><input id="a-parc" inputmode="numeric" value="${a.parcelas || ''}" placeholder="3"></label>
-      </div><span class="ajuda" id="a-taxa-info"></span></div>
+        <label class="campo" id="a-parc-campo"><span id="a-parc-rotulo">Parcelas</span><select id="a-parc"></select></label>
+        <label class="campo" id="a-ent-campo"><span>Entrada no Pix (R$)</span><input id="a-ent" inputmode="decimal" value="${a.entrada ? valorCampo(a.entrada) : ''}" placeholder="0,00"></label>
+      </div>
+      <div class="opcoes" id="a-ent-chips"><button type="button" class="chip" data-ent="30">Entrada de 30%</button><button type="button" class="chip" data-ent="0">Sem entrada</button></div>
+      <div class="conta-mini" id="a-taxa-info"></div></div>
+    <div class="campo"><span>Material usado <small style="font-weight:400">· sai do estoque</small></span>
+      <div class="cartao" id="a-mat"></div>
+      <select id="a-mat-add" class="mt"><option value="">＋ Outro insumo</option>${insumos().map(i => `<option value="${i.id}">${esc(i.nome)} (${esc(i.unidade)})</option>`).join('')}</select></div>
     <div class="campo"><span>Já recebeu?</span><div class="segmento" id="a-status"><button type="button" data-st="recebido">Recebido</button><button type="button" data-st="a_receber">A receber</button></div></div>
     <div class="campo"><span>Quando voltar a falar com o paciente</span>
       <input id="a-retorno" type="date" value="${a.retorno || ''}">
@@ -592,26 +660,76 @@ function formAtendimento(dados = {}, fila = null) {
         ? `Retorno ${quando(v)} (${dataLonga(v)}). Sugestão para ${pr.nome}: ${textoPrazo(pr.retornoDias)}.`
         : 'Sem retorno marcado.';
     };
+    const pagAtual = () => f.querySelector('[data-pag][aria-pressed="true"]')?.dataset.pag || null;
+    let entradaManual = editando || a.entrada !== undefined;
+    let parcAtual = a.parcelas || 1;
+    const montarParcelas = () => {
+      const pg = pagAtual();
+      const tem = pg === 'credito' || pg === 'boleto';
+      el('a-parc-caixa').style.display = tem ? '' : 'none';
+      el('a-ent-chips').style.display = tem ? '' : 'none';
+      if (!tem) return;
+      const max = pg === 'credito' ? (E.aj.tarifas.credito || []).length || 10 : 12;
+      parcAtual = Math.min(parcAtual, max);
+      el('a-parc-rotulo').textContent = pg === 'credito' ? 'Parcelas no cartão' : 'Quantos boletos';
+      el('a-parc').innerHTML = Array.from({ length: max }, (_, k) => k + 1).map(n => `<option value="${n}" ${n === parcAtual ? 'selected' : ''}>${pg === 'credito'
+        ? `${n}x · taxa ${String(taxaCredito(E.aj.tarifas, n)).replace('.', ',')}%` : `${n} boleto${n > 1 ? 's' : ''}`}</option>`).join('');
+    };
+    const desenharMat = () => {
+      el('a-mat').innerHTML = mat.length ? mat.map((u, k) => {
+        const i = insumo(u.id); if (!i) return '';
+        return `<div class="item mat-linha"><div class="item-meio"><div class="item-titulo">${esc(i.nome)}</div><div class="item-sub">tem ${esc(textoSaldo(i))}</div></div>
+          <input data-mat="${k}" inputmode="decimal" value="${fmtQtd(u.qtd)}" aria-label="Quantidade de ${esc(i.nome)}"><span class="mat-un">${esc(i.unidade)}</span>
+          <button type="button" class="icone-btn" data-mat-tirar="${k}" aria-label="Tirar">${SVG_X}</button></div>`;
+      }).join('') : '<p class="nota pad">Nenhum material. Use a lista abaixo para incluir.</p>';
+      $$('[data-mat]', f).forEach(inp => inp.oninput = () => { mat[+inp.dataset.mat].qtd = numeroDe(inp.value); matMexido = true; infoTaxa(); });
+      $$('[data-mat-tirar]', f).forEach(b => b.onclick = () => { mat.splice(+b.dataset.matTirar, 1); matMexido = true; desenharMat(); infoTaxa(); });
+    };
     const infoTaxa = () => {
-      const pg = f.querySelector('[data-pag][aria-pressed="true"]')?.dataset.pag;
-      const parcelado = pg === 'parcelado';
-      el('a-parc-campo').style.visibility = parcelado ? 'visible' : 'hidden';
-      const taxa = numeroDe(el('a-taxa').value), valor = numeroDe(el('a-valor').value);
-      el('a-taxa-info').textContent = taxa > 0 && valor > 0 ? `A maquininha fica com ${brl(valor * taxa / 100)}. Entra líquido ${brl(valor * (1 - taxa / 100))}.` : '';
+      const pg = pagAtual(), valor = numeroDe(el('a-valor').value);
+      if ((pg === 'credito' || pg === 'boleto') && !entradaManual) {
+        const pct = pg === 'boleto' ? (E.aj.tarifas.entradaBoleto ?? 30) : 0;
+        el('a-ent').value = pct && valor ? valorCampo(Math.round(valor * pct) / 100) : '';
+      }
+      const entrada = pg === 'credito' || pg === 'boleto' ? numeroDe(el('a-ent').value) : 0;
+      const t = calcularTaxa({ valor, pagamento: pg, parcelas: parcAtual, entrada }, E.aj.tarifas);
+      const material = mat.reduce((s, u) => s + (Number(u.qtd) || 0) * custoInsumo(u.id), 0);
+      if (!(valor > 0)) { el('a-taxa-info').innerHTML = ''; return; }
+      el('a-taxa-info').innerHTML = `<table class="conta">
+        ${t.entrada ? `<tr><td>Entrada no Pix</td><td>${brl(t.entrada)}</td></tr><tr><td>Resto ${pg === 'boleto' ? `em ${parcAtual} boleto${parcAtual > 1 ? 's' : ''}` : `no cartão ${parcAtual}x`}</td><td>${brl(t.resto)}${parcAtual > 1 ? ` <small>(${parcAtual} × ${brl(t.resto / parcAtual)})</small>` : ''}</td></tr>` : ''}
+        <tr><td class="menos">− Taxa ${t.texto ? `<small>(${esc(t.texto)})</small>` : ''}</td><td class="menos">${brl(t.taxa)}</td></tr>
+        ${material ? `<tr><td class="menos">− Material usado</td><td class="menos">${brl(material)}</td></tr>` : ''}
+        <tr class="total"><td>Sobra deste atendimento</td><td class="${valor - t.taxa - material >= 0 ? 'positivo' : 'negativo'}">${brl(valor - t.taxa - material)}</td></tr></table>`;
     };
     const marcarStatus = st => $$('[data-st]', f).forEach(b => b.setAttribute('aria-pressed', b.dataset.st === st));
     marcarStatus(a.status);
     $$('[data-st]', f).forEach(b => b.onclick = () => marcarStatus(b.dataset.st));
     $$('[data-pag]', f).forEach(b => b.onclick = () => {
       $$('[data-pag]', f).forEach(x => x.setAttribute('aria-pressed', x === b));
-      el('a-taxa').value = String(E.aj.taxas[b.dataset.pag] ?? 0).replace('.', ',');
       if (b.dataset.pag === 'boleto' && !editando) marcarStatus('a_receber');
+      if (!editando) entradaManual = false;
+      montarParcelas(); infoTaxa();
+    });
+    el('a-parc').onchange = () => { parcAtual = parseInt(el('a-parc').value) || 1; infoTaxa(); };
+    el('a-ent').oninput = () => { entradaManual = true; infoTaxa(); };
+    $$('[data-ent]', f).forEach(b => b.onclick = () => {
+      entradaManual = true;
+      const v = numeroDe(el('a-valor').value);
+      el('a-ent').value = +b.dataset.ent && v ? valorCampo(Math.round(v * +b.dataset.ent) / 100) : '';
       infoTaxa();
     });
+    el('a-mat-add').onchange = () => {
+      const id = el('a-mat-add').value; el('a-mat-add').value = '';
+      if (!id) return;
+      const ja = mat.find(u => u.id === id);
+      if (!ja) mat.push({ id, qtd: 1 });
+      matMexido = true; desenharMat(); infoTaxa();
+    };
     el('a-proc').onchange = () => {
       const pr = proc(el('a-proc').value);
       if (!retornoManual) el('a-retorno').value = somaDias(el('a-data').value || hoje(), pr.retornoDias);
       if (!el('a-valor').value && pr.valor) el('a-valor').value = valorCampo(pr.valor);
+      if (!matMexido) { mat = fichaDe(pr.id); desenharMat(); }
       infoRetorno(); infoTaxa();
     };
     el('a-data').onchange = () => { if (!retornoManual) el('a-retorno').value = somaDias(el('a-data').value || hoje(), proc(el('a-proc').value).retornoDias); infoRetorno(); };
@@ -621,7 +739,7 @@ function formAtendimento(dados = {}, fila = null) {
       el('a-retorno').value = +b.dataset.prazo ? somaDias(el('a-data').value || hoje(), +b.dataset.prazo) : '';
       infoRetorno();
     });
-    el('a-nome').oninput = infoPac; el('a-valor').oninput = infoTaxa; el('a-taxa').oninput = infoTaxa;
+    el('a-nome').oninput = infoPac; el('a-valor').oninput = infoTaxa;
     /* Android: escolhe o contato da agenda do celular (o iPhone não permite isso em apps da web) */
     if (el('a-contato')) el('a-contato').onclick = async () => {
       try {
@@ -632,7 +750,7 @@ function formAtendimento(dados = {}, fila = null) {
         infoPac();
       } catch { aviso('Não deu para abrir os contatos. Digite ou cole o número.'); }
     };
-    infoPac(); infoRetorno(); infoTaxa();
+    montarParcelas(); desenharMat(); infoPac(); infoRetorno(); infoTaxa();
     widgetAnexos(f, existentes, novos);
     if (!nomeInicial) setTimeout(() => el('a-nome').focus(), 300);
 
@@ -647,12 +765,16 @@ function formAtendimento(dados = {}, fila = null) {
       const tel = el('a-tel').value.replace(/\D/g, '');
       if (!pac) pac = await salvarEm('pacientes', { nome, telefone: tel, aceitaWhats: true });
       else if (tel && tel !== pac.telefone) pac = await salvarEm('pacientes', { ...pac, telefone: tel });
-      const pagamento = f.querySelector('[data-pag][aria-pressed="true"]')?.dataset.pag || null;
+      const pagamento = pagAtual();
       const pr = proc(el('a-proc').value);
+      const comParcela = pagamento === 'credito' || pagamento === 'boleto';
+      const entrada = comParcela ? Math.min(valor, numeroDe(el('a-ent').value)) : 0;
+      const t = calcularTaxa({ valor, pagamento, parcelas: parcAtual, entrada }, E.aj.tarifas);
       const reg = {
         ...(editando ? E.atendimentos.find(x => x.id === a.id) : {}),
         pacienteId: pac.id, procedimento: pr.id, area: pr.area, data: el('a-data').value || hoje(), valor,
-        pagamento, parcelas: pagamento === 'parcelado' ? (parseInt(el('a-parc').value) || null) : null, taxa: numeroDe(el('a-taxa').value),
+        pagamento, parcelas: comParcela ? parcAtual : null, entrada, taxaValor: t.taxa, taxa: null,
+        insumos: mat.filter(u => Number(u.qtd) > 0 && insumo(u.id)).map(u => ({ id: u.id, qtd: Number(u.qtd) })),
         status: f.querySelector('[data-st][aria-pressed="true"]').dataset.st, retorno: el('a-retorno').value || null,
         obs: el('a-obs').value.trim()
       };
@@ -664,7 +786,9 @@ function formAtendimento(dados = {}, fila = null) {
       }
       await gravarAnexos(salvo.id, existentes, novos);
       proximo();
-      aviso(`${primeiroNome(nome)} · ${brl(valor)} salvo.`, salvo.retorno ? { rotulo: '📅 Pôr retorno na agenda', acao: () => porNaAgenda(salvo.id) } : {});
+      const baixos = salvo.insumos.map(u => insumo(u.id)).filter(i => i && saldo(i) <= (i.minimo || 0));
+      if (baixos.length) aviso(`Salvo. Atenção: ${baixos.map(i => `${i.nome} com ${textoSaldo(i)}`).join('; ')}.`, { rotulo: 'Ver estoque', acao: () => { location.hash = 'estoque'; }, tempo: 9000 });
+      else aviso(`${primeiroNome(nome)} · ${brl(valor)} salvo.`, salvo.retorno ? { rotulo: '📅 Pôr retorno na agenda', acao: () => porNaAgenda(salvo.id) } : {});
     };
     if (editando) el('a-excluir').onclick = async () => {
       fecharFolha();
@@ -684,12 +808,19 @@ function formDespesa(dados = {}, fila = null) {
   const existentes = editando ? anexosDe(d.id).map(x => ({ ...x })) : [];
   const novos = [...(d.anexosNovos || [])];
   const passo = fila && fila.itens.length > 1 ? `${fila.i + 1} de ${fila.itens.length}` : '';
-  const grupos = [['variavel', 'Do atendimento'], ['fixa', 'Fixas do mês'], ['outros', 'Outras'], ['retirada', 'Não é custo']];
+  const grupos = [['variavel', 'Do atendimento'], ['fixa', 'Fixas do mês'], ['outros', 'Outras'], ['investimento', 'Investimento (sai do lucro)'], ['retirada', 'Pró-labore (sai do lucro)']];
+  /* compra de insumo: liga ao estoque */
+  if (d.insumoId === undefined && !editando && CATEGORIA[d.categoria]?.grupo === 'variavel') d.insumoId = acharInsumo(`${d.descricao || ''} ${d.origem || ''}`)?.id || '';
+  if (d.qtdCompra === undefined) d.qtdCompra = d.quantidade || (d.insumoId ? 1 : '');
   abrirFolha(`${topoFolha(editando ? 'Editar despesa' : 'Despesa', passo || (d.origem ? `"${esc(d.origem)}"` : ''))}
     ${d.aviso ? `<div class="faixa alerta"><p>${esc(d.aviso)}</p></div>` : ''}
     <label class="campo campo-valor"><span>Valor (R$)</span><input id="d-valor" inputmode="decimal" value="${valorCampo(d.valor)}" placeholder="0,00"></label>
     <label class="campo"><span>Descrição</span><input id="d-desc" value="${esc(d.descricao)}" placeholder="Ex.: Toxina 100U, Dental Cremer" autocapitalize="sentences"></label>
     <label class="campo"><span>Categoria</span><select id="d-cat">${grupos.map(([g, t]) => `<optgroup label="${t}">${CATEGORIAS.filter(c => c.grupo === g).map(c => `<option value="${c.id}" ${c.id === d.categoria ? 'selected' : ''}>${c.icone} ${esc(c.nome)}</option>`).join('')}</optgroup>`).join('')}</select></label>
+    <div class="campo" id="d-est-campo"><span>Entrou no estoque?</span>
+      <div class="dupla"><select id="d-ins" aria-label="Insumo"><option value="">Não entra no estoque</option>${insumos().map(i => `<option value="${i.id}" ${i.id === d.insumoId ? 'selected' : ''}>${esc(i.nome)}</option>`).join('')}</select>
+      <input id="d-qtd" inputmode="decimal" value="${d.qtdCompra ? fmtQtd(d.qtdCompra) : ''}" placeholder="Quantas?" aria-label="Quantidade comprada"></div>
+      <span class="ajuda" id="d-est-info"></span></div>
     <div class="campo"><span>Já pagou?</span><div class="segmento" id="d-status"><button type="button" data-st="pago">Pago</button><button type="button" data-st="a_pagar">A pagar</button></div></div>
     <div class="dupla">
       <label class="campo"><span>Data da compra</span><input id="d-data" type="date" value="${d.data}"></label>
@@ -703,6 +834,25 @@ function formDespesa(dados = {}, fila = null) {
     const marcar = st => { $$('[data-st]', f).forEach(b => b.setAttribute('aria-pressed', b.dataset.st === st)); el('d-venc-campo').style.visibility = st === 'a_pagar' ? 'visible' : 'hidden'; };
     marcar(d.status);
     $$('[data-st]', f).forEach(b => b.onclick = () => marcar(b.dataset.st));
+    const infoEst = () => {
+      const i = insumo(el('d-ins').value);
+      const grupoCat = CATEGORIA[el('d-cat').value]?.grupo;
+      el('d-est-campo').style.display = i || grupoCat === 'variavel' ? '' : 'none';
+      el('d-qtd').style.visibility = i ? 'visible' : 'hidden';
+      if (!i) { el('d-est-info').textContent = 'Escolha o insumo para o estoque subir sozinho.'; return; }
+      const q = numeroDe(el('d-qtd').value), v = numeroDe(el('d-valor').value);
+      const un = q * (i.porEmbalagem || 1);
+      el('d-est-info').textContent = q > 0
+        ? `${fmtQtd(q)} ${i.embalagem}${q === 1 ? '' : 's'}${i.porEmbalagem > 1 ? ` = ${fmtQtd(un)} ${i.unidade}` : ''}${v > 0 ? ` · ${brl(v / un)} por ${i.unidade}` : ''}. O estoque sobe sozinho.`
+        : `Quantas ${i.embalagem}s vieram?`;
+    };
+    el('d-ins').onchange = () => {
+      const i = insumo(el('d-ins').value);
+      if (i) { el('d-cat').value = i.categoria; if (!numeroDe(el('d-qtd').value)) el('d-qtd').value = '1'; if (!el('d-desc').value.trim()) el('d-desc').value = i.nome; }
+      infoEst();
+    };
+    el('d-cat').onchange = infoEst; el('d-qtd').oninput = infoEst; el('d-valor').addEventListener('input', infoEst);
+    infoEst();
     widgetAnexos(f, existentes, novos);
     if (d.valor == null && !editando) setTimeout(() => el('d-valor').focus(), 300);
     const proximo = () => { fecharFolha(); if (fila && fila.i < fila.itens.length - 1) setTimeout(() => abrirItem(fila, fila.i + 1), 120); else render(); };
@@ -719,10 +869,14 @@ function formDespesa(dados = {}, fila = null) {
         data: el('d-data').value || hoje(), vencimento: status === 'a_pagar' ? (el('d-venc').value || null) : (el('d-venc').value || null),
         pagoEm: status === 'pago' ? (d.pagoEm || hoje()) : null, obs: el('d-obs').value.trim()
       };
+      const ins = insumo(el('d-ins').value);
+      const qtd = numeroDe(el('d-qtd').value);
+      if (ins && qtd > 0) Object.assign(reg, { insumoId: ins.id, qtdCompra: qtd, porEmbalagem: ins.porEmbalagem || 1 });
+      else Object.assign(reg, { insumoId: null, qtdCompra: null });
       const salvo = await salvarEm('despesas', reg);
       await gravarAnexos(salvo.id, existentes, novos);
       proximo();
-      aviso(`${reg.descricao} · ${brl(valor)} salvo.`);
+      aviso(reg.insumoId ? `${reg.descricao} salvo. Estoque: ${textoSaldo(insumo(reg.insumoId))}.` : `${reg.descricao} · ${brl(valor)} salvo.`);
     };
     if (editando) el('d-excluir').onclick = async () => {
       fecharFolha();
@@ -760,6 +914,7 @@ function folhaLancar() {
         <input type="file" id="l-foto" accept="image/*,application/pdf" hidden></label>
       <button class="atalho" data-acao="novo-atendimento"><span class="emoji">✨🦷</span><strong>Atendimento</strong><small>Receita do paciente e retorno</small></button>
       <button class="atalho" data-acao="nova-despesa"><span class="emoji">🧾</span><strong>Despesa</strong><small>Material, botox, conta</small></button>
+      <button class="atalho largo" data-acao="compra-estoque"><span class="emoji">📦</span><span><strong>Compra para o estoque</strong><br><small>Botox, preenchedor, agulha… o estoque sobe sozinho</small></span></button>
       <button class="atalho largo" data-acao="lancar-fixos" data-mes="${mesDe(hoje())}"><span class="emoji">🏠</span><span><strong>Custos fixos do mês</strong><br><small>Aluguel, condomínio, contas, contador…</small></span></button>
     </div>`, f => {
     const texto = $('#l-texto', f);
@@ -771,6 +926,7 @@ function folhaLancar() {
 }
 ACOES['novo-atendimento'] = () => formAtendimento({});
 ACOES['nova-despesa'] = () => formDespesa({});
+ACOES['compra-estoque'] = d => { const i = insumo(d.id) || insumos()[0]; formDespesa({ categoria: i?.categoria || 'toxina', insumoId: i?.id || '', qtdCompra: 1, descricao: i?.nome || '' }); };
 
 function alternarMic(botao, campo) {
   if (ouvinte) { ouvinte.stop(); return; }
@@ -907,22 +1063,46 @@ function telaResumo() {
   } else if (c.fixas > 0) equilibrio = c.qtd
     ? `<div class="valor negativo">Não fecha</div><p>Os gastos com material e taxas passaram da receita do mês. Nenhum número de atendimentos paga os ${brlCurto(c.fixas)} de custos fixos assim.</p>`
     : `<div class="valor">—</div><p>Lance os atendimentos para ver quantos pagam os ${brlCurto(c.fixas)} de custos fixos.</p>`;
+  const dv = dividirLucro(c.lucro, E.aj.divisao);
+  const horasAtend = ativos(E.atendimentos).filter(a => mesDe(a.data) === ym).reduce((s, a) => s + (proc(a.procedimento).tempoMin || 0), 0) / 60;
+  const lucroHora = {};
+  for (const p of procs()) { const x = precoDe(p); if (x.lucroHora) lucroHora[p.id] = x.lucroHora; }
+  const cursos = sugerirCursos(E.atendimentos, { procedimentos: procs(), lucroHora, base: hoje() });
+  const material = id => ativos(E.atendimentos).filter(a => mesDe(a.data) === ym && a.procedimento === id).reduce((s, a) => s + custoMaterialDe(a), 0);
+  const pags = Object.entries(c.porPagamento).sort((a, b) => b[1].valor - a[1].valor);
+  const caixa = c.lucro - c.retiradas - c.reinvestido - c.cursos;
+  const linhaDv = (rot, d, usado, rotUsado) => `<tr><td>${rot}${d.falta > 0 ? ` <small class="negativo">faltam ${brl(d.falta)}</small>` : ''}<br><small>${rotUsado}: ${brl(usado)}</small></td><td>${brl(d.valor)}</td></tr>`;
   return `
+    ${abasFinancas('resumo')}
     ${navMes('mesResumo')}
     ${placar(c)}
     <div class="cartao pad mt">
       <table class="conta">
         <tr><td><i class="ponto receita"></i> Receita dos atendimentos</td><td>${brl(c.receita)}</td></tr>
-        <tr><td class="menos">− Taxas da maquininha</td><td class="menos">${brl(c.taxas)}</td></tr>
-        <tr><td class="menos"><i class="ponto despesa"></i> − Despesas</td><td class="menos">${brl(c.despesa)}</td></tr>
+        <tr><td class="menos">− Taxas de cartão e boleto</td><td class="menos">${brl(c.taxas)}</td></tr>
+        <tr><td class="menos"><i class="ponto despesa"></i> − Custos fixos</td><td class="menos">${brl(c.fixas)}</td></tr>
+        <tr><td class="menos"><i class="ponto despesa"></i> − Custos variáveis e outros</td><td class="menos">${brl(c.variaveis)}</td></tr>
         <tr class="total"><td>Lucro líquido</td><td class="${c.lucro >= 0 ? 'positivo' : 'negativo'}">${brl(c.lucro)}</td></tr>
         <tr><td>Margem</td><td>${pct(c.margem)}</td></tr>
-        ${c.retiradas ? `<tr><td class="menos">Retiradas pessoais (fora da conta)</td><td class="menos">${brl(c.retiradas)}</td></tr>` : ''}
       </table>
       <p class="nota mt">${variacao(c.lucro, ant.lucro) || 'Margem = quanto sobra de cada R$ 100 que entram.'}</p>
     </div>
 
+    <div class="secao"><h2>Divisão do lucro</h2><button class="link" data-acao="editar-divisao">Editar</button></div>
+    <div class="cartao pad">
+      <table class="conta">
+        ${linhaDv('👛 Seu pró-labore', dv.proLabore, c.retiradas, 'já retirado')}
+        ${linhaDv('🌱 Reinvestir na clínica', dv.reinvestimento, c.reinvestido, 'já usado')}
+        ${linhaDv('🎓 Cursos', dv.cursos, c.cursos, 'já usado')}
+        <tr><td>🛟 Reserva</td><td>${brl(dv.reserva)}</td></tr>
+        <tr class="total"><td>Ainda no caixa da clínica</td><td class="${caixa >= 0 ? 'positivo' : 'negativo'}">${brl(caixa)}</td></tr>
+      </table>
+      <p class="nota mt">${c.lucro <= 0 ? 'Sem lucro neste mês: nada para dividir ainda.' : 'Para registrar, lance como despesa nas categorias "Pró-labore", "Reinvestimento" ou "Cursos". Elas não contam como custo.'}</p>
+    </div>
+
     <div class="indicadores mt">
+      <div class="indicador"><div class="rotulo">Lucro por hora</div><div class="valor">${horasAtend ? brl(c.lucro / horasAtend) : '—'}</div><p>${horasAtend ? `~${fmtQtd(Math.round(horasAtend * 10) / 10)} h de cadeira no mês (pelo tempo de cada procedimento)` : 'lance atendimentos para ver'}</p></div>
+      <div class="indicador"><div class="rotulo">Hora clínica</div><div class="valor">${horaAtual().comProLabore ? brl(horaAtual().comProLabore) : '—'}</div><p>o que cada hora precisa pagar (aba Preços)</p></div>
       <div class="indicador"><div class="rotulo">Atendimentos</div><div class="valor">${c.qtd}</div><p>ticket médio ${brl(c.ticket)}</p></div>
       <div class="indicador"><div class="rotulo">Ponto de equilíbrio</div>${equilibrio || '<div class="valor">—</div><p>Lance os custos fixos para calcular.</p>'}</div>
       <div class="indicador"><div class="rotulo">A receber</div><div class="valor">${brlCurto(c.aReceber)}</div><p>atendimentos do mês ainda não pagos</p></div>
@@ -936,14 +1116,20 @@ function telaResumo() {
     <div class="cartao pad"><ul class="barras">${['estetica', 'odonto'].map(ar => `<li><div class="cab"><span>${ICONE_AREA[ar]} ${AREAS[ar]} · ${pct((c.porArea[ar] || 0) / totalArea)}</span><span>${brl(c.porArea[ar] || 0)}</span></div>
       <div class="trilho"><div class="enchimento" style="width:${(c.porArea[ar] || 0) / totalArea * 100}%;background:var(--receita)"></div></div></li>`).join('')}</ul></div>` : ''}
 
+    ${pags.length ? `<div class="secao"><h2>Formas de pagamento</h2></div>
+    <div class="cartao pad"><table class="conta">${pags.map(([id, v]) => `<tr><td>${esc(nomePagamento(id))} · ${v.qtd}×<br><small>taxa ${brl(v.taxas)}</small></td><td>${brl(v.valor)}</td></tr>`).join('')}</table></div>` : ''}
+
     ${procsMes.length ? `<div class="secao"><h2>Procedimentos</h2></div>
-    <div class="cartao pad"><ul class="barras">${procsMes.map(([id, v]) => `<li><div class="cab"><span>${esc(proc(id).nome)} · ${v.qtd}×</span><span>${brl(v.valor)}</span></div>
+    <div class="cartao pad"><ul class="barras">${procsMes.map(([id, v]) => `<li><div class="cab"><span>${esc(proc(id).nome)} · ${v.qtd}×</span><span>${brl(v.valor)}<small class="nota"> · sobra ${brl(v.valor - v.taxas - material(id))}</small></span></div>
       <div class="trilho"><div class="enchimento" style="width:${v.valor / maxProc * 100}%;background:var(--receita)"></div></div></li>`).join('')}</ul></div>` : ''}
 
     ${cats.length ? `<div class="secao"><h2>Para onde foi o dinheiro</h2></div>
     <div class="cartao pad"><ul class="barras">${cats.map(([id, v]) => `<li><div class="cab"><span>${CATEGORIA[id]?.icone || ''} ${esc(CATEGORIA[id]?.nome || id)}</span><span>${brl(v)} · ${pct(v / c.despesa)}</span></div>
       <div class="trilho"><div class="enchimento" style="width:${v / maxCat * 100}%;background:var(--despesa)"></div></div></li>`).join('')}</ul>
       <p class="nota mt">Fixas: ${brl(c.fixas)} · Do atendimento e outras: ${brl(c.variaveis)}</p></div>` : ''}
+    <div class="secao"><h2>Cursos que fazem sentido agora</h2></div>
+    <div class="cartao"><ul class="lista">${cursos.map(x => `<li class="item"><div class="item-icone">🎓</div><div class="item-meio"><div class="item-titulo" style="white-space:normal">${esc(x.curso)}</div><div class="item-sub" style="white-space:normal">${esc(x.motivo)}</div></div></li>`).join('')}</ul></div>
+    <p class="nota mt">${dv.cursos.meta > 0 ? `Com ${brl(dv.cursos.meta)} separados por mês, um curso de R$ 3.000 cabe em ${Math.ceil(3000 / dv.cursos.meta)} ${Math.ceil(3000 / dv.cursos.meta) === 1 ? 'mês' : 'meses'}.` : ''} Sugestões pelo seu histórico dos últimos 6 meses; escolha a instituição pela reputação e pelo CRO.</p>
     <p class="nota centro mt"><button class="btn pequeno secundario" data-acao="csv" data-mes="${ym}">Baixar planilha do mês</button></p>
   `;
 }
@@ -999,6 +1185,249 @@ function montarGrafico() {
 }
 
 /* =====================================================================
+   ESTOQUE
+   Saldo = compras lançadas − material usado nos atendimentos + acertos de contagem.
+   ===================================================================== */
+function telaEstoque() {
+  const lista = insumos();
+  const valorTotal = lista.reduce((s, i) => s + Math.max(0, saldo(i)) * custoDe(i).valor, 0);
+  const baixos = acabando();
+  const comecou = lista.some(temMovimento);
+  return `
+    <h1 class="titulo">Estoque <em>o que você tem de cada insumo</em></h1>
+    <div class="placar tres">
+      <div><div class="rotulo">Itens</div><div class="valor" style="font-size:18px">${lista.length}</div></div>
+      <div><div class="rotulo">Acabando</div><div class="valor ${baixos.length ? 'negativo' : ''}" style="font-size:18px">${baixos.length}</div></div>
+      <div><div class="rotulo">Valor parado</div><div class="valor" style="font-size:18px">${brlCurto(valorTotal)}</div></div>
+    </div>
+    ${!comecou ? `<div class="faixa suave mt"><p><strong>Comece contando o que você tem hoje</strong>Toque em cada insumo e em "Contei o estoque". Depois disso, as compras somam e os atendimentos descontam sozinhos.</p></div>` : ''}
+    ${baixos.length ? `<div class="faixa alerta mt"><p><strong>Hora de comprar</strong>${baixos.map(i => `${esc(i.nome)} (${esc(textoSaldo(i))})`).join(', ')}.</p></div>` : ''}
+    <div class="chips mt"><button class="chip" data-acao="compra-estoque">📦 Registrar compra</button><button class="chip" data-acao="editar-insumo">＋ Novo insumo</button></div>
+    <div class="cartao"><ul class="lista">${lista.map(i => {
+      const s = saldo(i), c = custoDe(i);
+      const tag = !temMovimento(i) ? '<span class="pilula neutra">contar</span>'
+        : s < 0 ? '<span class="pilula critico">contar de novo</span>' : s <= 0 ? '<span class="pilula critico">zerado</span>' : s <= (i.minimo || 0) ? '<span class="pilula alerta">acabando</span>' : '';
+      return `<li><button class="item" data-acao="insumo" data-id="${i.id}">
+        <div class="item-icone">${CATEGORIA[i.categoria]?.icone || '📦'}</div>
+        <div class="item-meio"><div class="item-titulo">${esc(i.nome)}</div><div class="item-sub">${temMovimento(i) ? esc(textoSaldo(i)) : 'ainda não contado'}${c.valor ? ` · ${brl(c.valor)}/${esc(i.unidade)}` : ''}</div></div>
+        <div class="item-fim">${tag}</div></button></li>`;
+    }).join('') || '<li class="vazio">Nenhum insumo.</li>'}</ul></div>
+    <p class="nota mt">Ao lançar um atendimento, o material da ficha do procedimento sai do estoque (dá para ajustar na hora). A ficha de cada procedimento fica na aba Preços.</p>
+  `;
+}
+ACOES.insumo = d => {
+  const i = insumo(d.id); if (!i) return;
+  const c = custoDe(i);
+  const hist = [
+    ...ativos(E.despesas).filter(x => x.insumoId === i.id).map(x => ({ data: x.data, q: x.qtdCompra * (x.porEmbalagem || i.porEmbalagem || 1), t: `Compra · ${brl(x.valor)}` })),
+    ...ativos(E.atendimentos).flatMap(a => (a.insumos || []).filter(u => u.id === i.id).map(u => ({ data: a.data, q: -u.qtd, t: `${proc(a.procedimento).nome} · ${primeiroNome(paciente(a.pacienteId).nome)}` }))),
+    ...ativos(E.movimentos).filter(m => m.insumoId === i.id).map(m => ({ data: m.data, q: m.qtd, t: m.motivo || 'Acerto de contagem' }))
+  ].sort((a, b) => b.data.localeCompare(a.data)).slice(0, 25);
+  const origem = { compras: 'média das compras', informado: 'preço que você informou', referencia: 'preço de referência; lance uma compra para usar o seu', sem: 'sem preço ainda' }[c.origem];
+  abrirFolha(`${topoFolha(esc(i.nome), temMovimento(i) ? `Tem ${esc(textoSaldo(i))}` : 'Ainda não contado')}
+    <div class="placar" style="margin-bottom:12px"><div><div class="rotulo">Custo por ${esc(i.unidade)}</div><div class="valor">${c.valor ? brl(c.valor) : '—'}</div></div>
+      <div><div class="rotulo">Avisar com</div><div class="valor">${fmtQtd(i.minimo || 0)} ${esc(i.unidade)}</div></div></div>
+    <p class="nota" style="margin-bottom:12px">Custo: ${origem}.${i.porEmbalagem > 1 ? ` Cada ${esc(i.embalagem)} tem ${fmtQtd(i.porEmbalagem)} ${esc(i.unidade)}.` : ''}</p>
+    <div class="botoes"><button class="btn primario" data-acao="compra-estoque" data-id="${i.id}">📦 Registrar compra</button><button class="btn secundario" data-acao="contar-insumo" data-id="${i.id}">Contei o estoque</button></div>
+    <div class="secao"><h2>Movimento</h2></div>
+    <div class="cartao"><ul class="lista">${hist.map(h => `<li class="item"><div class="item-meio"><div class="item-titulo">${esc(h.t)}</div><div class="item-sub">${dataLonga(h.data)}</div></div>
+      <div class="item-fim"><span class="item-valor ${h.q >= 0 ? 'receita' : ''}">${h.q >= 0 ? '+' : '−'} ${fmtQtd(Math.abs(h.q))} ${esc(i.unidade)}</span></div></li>`).join('') || '<li class="vazio">Nada ainda.</li>'}</ul></div>
+    <div class="botoes"><button class="btn secundario" data-acao="editar-insumo" data-id="${i.id}">Editar insumo</button></div>`);
+};
+ACOES['contar-insumo'] = d => {
+  const i = insumo(d.id); if (!i) return;
+  abrirFolha(`${topoFolha('Contei o estoque', esc(i.nome))}
+    <p class="nota" style="margin-bottom:12px">Quanto você tem agora, contando na prateleira? O app acerta a diferença.</p>
+    <div class="dupla"><label class="campo"><span>${i.porEmbalagem > 1 ? `Em ${esc(i.unidade)}` : `${esc(i.unidade)}s`}</span><input id="c-un" inputmode="decimal" value="${temMovimento(i) ? fmtQtd(saldo(i)) : ''}"></label>
+    ${i.porEmbalagem > 1 ? `<label class="campo"><span>ou em ${esc(i.embalagem)}s</span><input id="c-emb" inputmode="decimal" placeholder="ex.: 2,5"></label>` : '<div></div>'}</div>
+    <div class="botoes"><button class="btn primario" id="c-ok">Salvar contagem</button></div>`, f => {
+    const emb = $('#c-emb', f);
+    if (emb) emb.oninput = () => { $('#c-un', f).value = fmtQtd(numeroDe(emb.value) * i.porEmbalagem); };
+    $('#c-ok', f).onclick = async () => {
+      const contado = numeroDe($('#c-un', f).value);
+      const dif = Math.round((contado - saldo(i)) * 100) / 100;
+      if (dif !== 0 || !temMovimento(i)) await salvarEm('movimentos', { insumoId: i.id, qtd: dif, data: hoje(), motivo: temMovimento(i) ? 'Acerto de contagem' : 'Contagem inicial' });
+      fecharFolha(); render(); aviso(`${i.nome}: ${textoSaldo(i)}.`);
+    };
+  });
+};
+ACOES['editar-insumo'] = d => {
+  const i = d.id ? insumo(d.id) : { id: 'i-' + db.novoId().slice(0, 8), nome: '', categoria: 'preenchedor', embalagem: 'frasco', porEmbalagem: 1, unidade: 'un', minimo: 0, chaves: [] };
+  const cats = CATEGORIAS.filter(c => c.grupo === 'variavel');
+  abrirFolha(`${topoFolha(d.id ? 'Editar insumo' : 'Novo insumo')}
+    <label class="campo"><span>Nome</span><input id="n-nome" value="${esc(i.nome)}" placeholder="Ex.: Fio de PDO"></label>
+    <label class="campo"><span>Categoria da despesa</span><select id="n-cat">${cats.map(c => `<option value="${c.id}" ${c.id === i.categoria ? 'selected' : ''}>${c.icone} ${esc(c.nome)}</option>`).join('')}</select></label>
+    <div class="dupla"><label class="campo"><span>Compra em</span><input id="n-emb" value="${esc(i.embalagem)}" placeholder="frasco, caixa, seringa"></label>
+      <label class="campo"><span>Gasta em</span><input id="n-un" value="${esc(i.unidade)}" placeholder="U, ml, un"></label></div>
+    <div class="dupla"><label class="campo"><span>Quanto vem em cada ${esc(i.embalagem || 'embalagem')}</span><input id="n-por" inputmode="decimal" value="${fmtQtd(i.porEmbalagem || 1)}"></label>
+      <label class="campo"><span>Avisar quando tiver</span><input id="n-min" inputmode="decimal" value="${fmtQtd(i.minimo || 0)}"></label></div>
+    <label class="campo campo-valor"><span>Preço da embalagem (R$, se ainda não lançou compra)</span><input id="n-custo" inputmode="decimal" value="${valorCampo(i.custoEmbalagem || '')}" placeholder="${i.custoRef ? 'referência ' + valorCampo(i.custoRef) : '0,00'}"><span class="ajuda">Depois da primeira compra lançada, vale a média do que você pagou.</span></label>
+    <div class="botoes"><button class="btn primario" id="n-salvar">Salvar</button></div>
+    ${d.id ? '<div class="botoes"><button class="btn perigo" id="n-excluir">Tirar do estoque</button></div>' : ''}`, f => {
+    $('#n-salvar', f).onclick = async () => {
+      const nome = $('#n-nome', f).value.trim();
+      if (!nome) { $('#n-nome', f).focus(); return; }
+      await salvarEm('insumos', { ...i, nome, categoria: $('#n-cat', f).value, embalagem: $('#n-emb', f).value.trim() || 'unidade', unidade: $('#n-un', f).value.trim() || 'un',
+        porEmbalagem: numeroDe($('#n-por', f).value) || 1, minimo: numeroDe($('#n-min', f).value), custoEmbalagem: numeroDe($('#n-custo', f).value),
+        chaves: [...new Set([...(i.chaves || []), semAcento(nome)])] });
+      fecharFolha(); render(); aviso('Insumo salvo.');
+    };
+    if (d.id) $('#n-excluir', f).onclick = async () => { fecharFolha(); if (!await confirmar(`Tirar ${i.nome} do estoque?`, { sim: 'Tirar', perigo: true })) return; await excluirDe('insumos', i.id); render(); };
+  });
+};
+
+/* =====================================================================
+   PREÇOS (precificação)
+   ===================================================================== */
+function posicaoMercado(preco, ref) {
+  if (!preco || !ref) return '';
+  if (preco < ref.acessivel[0]) return '<span class="pilula critico">abaixo do mercado</span>';
+  if (preco <= ref.acessivel[1]) return '<span class="pilula neutra">faixa acessível</span>';
+  if (preco < ref.premium[0]) return '<span class="pilula bom">intermediário</span>';
+  return '<span class="pilula bom">faixa premium</span>';
+}
+const faixa = ([a, b]) => `${brlCurto(a).replace(',00', '')}–${brlCurto(b).replace(',00', '').replace('R$ ', '')}`;
+const semPreco = p => (p.ficha || []).map(f => insumo(f.insumo)).filter(i => i && !i.excluido && !custoDe(i).valor).map(i => i.nome);
+function telaPrecos() {
+  const fx = fixosDoMes(), h = horaAtual(), pr = E.aj.preco, pl = proLaboreMeta();
+  const lista = procs().filter(p => !p.id.startsWith('outro'));
+  return `
+    <h1 class="titulo">Preços <em>quanto cobrar para ter lucro</em></h1>
+    <div class="cartao pad">
+      <div class="rotulo-grande">Sua hora clínica</div>
+      <div class="hora-valor">${h.comProLabore ? brl(h.comProLabore) : '—'}<small>/hora</small></div>
+      <p class="nota">${h.soFixos ? `${brl(h.soFixos)} só de custos fixos${pl ? ` + ${brl(pl / (pr.horasMes || 1))} do seu pró-labore` : ''}.` : 'Coloque os custos fixos (Ajustes) para calcular.'} É o que cada hora de cadeira precisa pagar antes do material.</p>
+      <table class="conta mt">
+        <tr><td>Custos fixos do mês ${fx.origem === 'lista' ? '<small>(sua lista)</small>' : fx.origem === 'mes' ? '<small>(mês passado)</small>' : fx.origem === 'este' ? '<small>(lançados este mês)</small>' : ''}</td><td>${brl(fx.valor)}</td></tr>
+        <tr><td>Pró-labore que você quer</td><td><button class="link" data-acao="editar-divisao">${pl ? brl(pl) : 'definir'}</button></td></tr>
+      </table>
+      <div class="dupla mt">
+        <label class="campo"><span>Horas de atendimento por mês</span><input data-preco="horasMes" inputmode="numeric" value="${pr.horasMes}"></label>
+        <label class="campo"><span>Lucro que você quer (%)</span><input data-preco="margemPct" inputmode="decimal" value="${String(pr.margemPct).replace('.', ',')}"></label>
+        <label class="campo"><span>Imposto sobre o que entra (%)</span><input data-preco="impostoPct" inputmode="decimal" value="${String(pr.impostoPct).replace('.', ',')}"></label>
+      </div>
+      <p class="nota">Horas: ex. 6 h por dia × 20 dias = 120. Imposto: pergunte ao contador (no Simples costuma começar em 6%). O lucro que você quer é o que sobra para reinvestir, cursos e reserva.</p>
+    </div>
+
+    <div class="secao"><h2>Procedimentos</h2><button class="link" data-acao="editar-proc">＋ Adicionar</button></div>
+    ${lista.map(p => {
+      const c = precoDe(p), ref = REFERENCIAS[p.id];
+      return `<button class="cartao pad preco-cartao" data-acao="editar-proc" data-id="${p.id}">
+        <div class="preco-topo"><strong>${ICONE_AREA[p.area]} ${esc(p.nome)}</strong>${posicaoMercado(c.preco, ref)}</div>
+        <div class="preco-grade">
+          <div><span>Seu preço</span><b>${c.preco ? brl(c.preco) : '—'}</b></div>
+          <div><span>Sugerido no Pix</span><b>${c.sugerido ? brl(c.sugerido) : '—'}</b></div>
+          <div><span>Custo</span><b>${brl(c.custo)}</b></div>
+        </div>
+        <p class="nota">${(p.ficha || []).length || c.material ? `Material ${brl(c.material)}` : 'Sem material na ficha'} · ${p.tempoMin || 0} min de cadeira${c.preco ? ` · sobra ${brl(c.lucroPix)} no Pix, ${brl(c.lucro10x)} em 10x` : ''}</p>
+        ${ref ? `<p class="nota">Mercado: acessível ${faixa(ref.acessivel)} · premium ${faixa(ref.premium)}</p>` : ''}
+        ${semPreco(p).length ? `<p class="nota" style="color:var(--alerta)">⚠️ Falta o preço de ${semPreco(p).map(esc).join(', ')}: lance uma compra no Estoque.</p>` : ''}
+      </button>`;
+    }).join('')}
+
+    <div class="secao"><h2>Cartão: quanto cobrar a mais</h2></div>
+    <div class="cartao pad">
+      <p class="nota" style="margin-bottom:8px">Para receber líquido o mesmo que R$ 1.000 no Pix:</p>
+      <table class="conta">${(E.aj.tarifas.credito || []).map((t, k) => `<tr><td>${k + 1}x <small>(taxa ${String(t).replace('.', ',')}%)</small></td><td>${brl(1000 / (1 - t / 100))}</td></tr>`).join('')}
+        <tr><td>Boleto <small>(${brl(E.aj.tarifas.boleto)} cada)</small></td><td>+ ${brl(E.aj.tarifas.boleto)} por boleto</td></tr></table>
+      <p class="nota mt">As taxas ficam em Ajustes. Se cobrar o mesmo preço em 10x, a maquininha fica com ${String(taxaCredito(E.aj.tarifas, 10)).replace('.', ',')}%.</p>
+    </div>
+    <p class="nota mt">Referências de mercado: pesquisa de dezembro de 2026 em matérias e tabelas públicas. Onde diz "estimativa", não havia fonte confiável de 2026: confira com clínicas da sua cidade. Fontes: ${[...new Set(Object.values(REFERENCIAS).map(r => r.fonte).filter(f => f !== 'estimativa'))].map(esc).join('; ')}.</p>
+  `;
+}
+function montarPrecos() {
+  $$('[data-preco]', tela).forEach(i => i.onchange = async () => { await ajustar('preco', { ...E.aj.preco, [i.dataset.preco]: numeroDe(i.value) }); render(); });
+}
+
+/* procedimento: preço, tempo, ficha de material e retorno */
+ACOES['editar-proc'] = d => {
+  const p = d.id ? { ...E.aj.procedimentos.find(y => y.id === d.id) } : { id: 'p-' + db.novoId().slice(0, 8), nome: '', area: 'estetica', retornoDias: 90, valor: 0, tempoMin: 45, ficha: [], chaves: [] };
+  let ficha = (p.ficha || []).map(x => ({ ...x }));
+  const ref = REFERENCIAS[p.id];
+  const prazos = [[7, '7 dias'], [15, '15 dias'], [30, '1 mês'], [45, '45 dias'], [90, '3 meses'], [120, '4 meses'], [180, '6 meses'], [270, '9 meses'], [365, '1 ano']];
+  abrirFolha(`${topoFolha(d.id ? esc(p.nome) : 'Novo procedimento', d.id ? 'Preço, material e retorno' : '')}
+    <label class="campo"><span>Nome</span><input id="r-nome" value="${esc(p.nome)}"></label>
+    <div class="campo"><span>Área</span><div class="segmento"><button type="button" data-area="estetica">✨ Estética</button><button type="button" data-area="odonto">🦷 Odontologia</button></div></div>
+    <div class="dupla"><label class="campo campo-valor"><span>Seu preço (R$)</span><input id="r-valor" inputmode="decimal" value="${valorCampo(p.valor || '')}" placeholder="0,00"></label>
+      <label class="campo"><span>Tempo de cadeira (min)</span><input id="r-tempo" inputmode="numeric" value="${p.tempoMin || ''}"></label></div>
+    ${ref ? `<p class="nota" style="margin:-4px 0 12px">Mercado: acessível <b>${faixa(ref.acessivel)}</b> · premium <b>${faixa(ref.premium)}</b>. ${esc(ref.obs)}. <small>(${esc(ref.fonte)})</small></p>` : ''}
+    <div class="campo"><span>Material por atendimento (ficha)</span><div class="cartao" id="r-ficha"></div>
+      <select id="r-ficha-add" class="mt"><option value="">＋ Incluir insumo</option>${insumos().map(i => `<option value="${i.id}">${esc(i.nome)} (${esc(i.unidade)})</option>`).join('')}</select></div>
+    <label class="campo campo-valor"><span>Outros materiais por atendimento (R$)</span><input id="r-extra" inputmode="decimal" value="${valorCampo(p.materialExtra || '')}" placeholder="luva, gaze, anestésico tópico…"></label>
+    <div class="conta-mini" id="r-calc"></div>
+    <label class="campo"><span>Retorno em quantos dias</span><input id="r-dias" inputmode="numeric" value="${p.retornoDias}">
+      <div class="opcoes mt">${prazos.map(([n, t]) => `<button type="button" class="chip" data-dias="${n}">${t}</button>`).join('')}</div></label>
+    <div class="botoes"><button class="btn primario" id="r-salvar">Salvar</button></div>
+    ${d.id ? '<div class="botoes"><button class="btn perigo" id="r-ocultar">Tirar da lista</button></div>' : ''}`, f => {
+    let area = p.area;
+    const marcar = () => $$('[data-area]', f).forEach(b => b.setAttribute('aria-pressed', b.dataset.area === area));
+    marcar();
+    $$('[data-area]', f).forEach(b => b.onclick = () => { area = b.dataset.area; marcar(); });
+    $$('[data-dias]', f).forEach(b => b.onclick = () => { $('#r-dias', f).value = b.dataset.dias; });
+    const atual = () => ({ ...p, valor: numeroDe($('#r-valor', f).value), tempoMin: parseInt($('#r-tempo', f).value) || 0, ficha, materialExtra: numeroDe($('#r-extra', f).value) });
+    const calc = () => {
+      const c = precoDe(atual());
+      $('#r-calc', f).innerHTML = `<table class="conta">
+        <tr><td>Material</td><td>${brl(c.material)}</td></tr>
+        <tr><td>Hora clínica × ${atual().tempoMin || 0} min</td><td>${brl(c.tempo)}</td></tr>
+        <tr class="total"><td>Custo do atendimento</td><td>${brl(c.custo)}</td></tr>
+        <tr><td>Preço mínimo (empata)</td><td>${brl(c.minimo)}</td></tr>
+        <tr><td><b>Sugerido no Pix</b> <small>(${String(E.aj.preco.margemPct).replace('.', ',')}% de lucro)</small></td><td><b>${brl(c.sugerido)}</b></td></tr>
+        <tr><td>Sugerido em 10x no cartão</td><td>${brl(c.sugerido10x)}</td></tr>
+        ${c.preco ? `<tr class="total"><td>Com o seu preço, sobra</td><td class="${c.lucroPix >= 0 ? 'positivo' : 'negativo'}">${brl(c.lucroPix)} <small>Pix</small></td></tr>
+        <tr><td></td><td class="${c.lucro10x >= 0 ? 'positivo' : 'negativo'}">${brl(c.lucro10x)} <small>10x</small></td></tr>` : ''}</table>`;
+    };
+    const desenharFicha = () => {
+      $('#r-ficha', f).innerHTML = ficha.length ? ficha.map((x, k) => {
+        const i = insumo(x.insumo); if (!i) return '';
+        return `<div class="item mat-linha"><div class="item-meio"><div class="item-titulo">${esc(i.nome)}</div><div class="item-sub">${brl(custoInsumo(i.id))}/${esc(i.unidade)}</div></div>
+          <input data-ficha="${k}" inputmode="decimal" value="${fmtQtd(x.qtd)}"><span class="mat-un">${esc(i.unidade)}</span>
+          <button type="button" class="icone-btn" data-ficha-tirar="${k}" aria-label="Tirar">${SVG_X}</button></div>`;
+      }).join('') : '<p class="nota pad">Sem insumos. Inclua o que você gasta em cada atendimento.</p>';
+      $$('[data-ficha]', f).forEach(inp => inp.oninput = () => { ficha[+inp.dataset.ficha].qtd = numeroDe(inp.value); calc(); });
+      $$('[data-ficha-tirar]', f).forEach(b => b.onclick = () => { ficha.splice(+b.dataset.fichaTirar, 1); desenharFicha(); calc(); });
+    };
+    $('#r-ficha-add', f).onchange = e => { const id = e.target.value; e.target.value = ''; if (id && !ficha.some(x => x.insumo === id)) ficha.push({ insumo: id, qtd: 1 }); desenharFicha(); calc(); };
+    ['r-valor', 'r-tempo', 'r-extra'].forEach(id => { $('#' + id, f).oninput = calc; });
+    desenharFicha(); calc();
+    const gravar = async mudanca => {
+      const lista = E.aj.procedimentos.some(y => y.id === p.id) ? E.aj.procedimentos.map(y => y.id === p.id ? { ...y, ...mudanca } : y) : [...E.aj.procedimentos, { ...p, ...mudanca }];
+      await ajustar('procedimentos', lista); fecharFolha(); render(); aviso('Procedimento salvo.');
+    };
+    $('#r-salvar', f).onclick = () => {
+      const nome = $('#r-nome', f).value.trim();
+      if (!nome) { $('#r-nome', f).focus(); return; }
+      const a = atual();
+      gravar({ nome, area, retornoDias: Math.max(1, parseInt($('#r-dias', f).value) || 90), valor: a.valor, tempoMin: a.tempoMin, ficha: ficha.filter(x => x.qtd > 0), materialExtra: a.materialExtra });
+    };
+    if (d.id) $('#r-ocultar', f).onclick = () => gravar({ oculto: true });
+  });
+};
+
+/* divisão do lucro: pró-labore, reinvestimento, cursos */
+ACOES['editar-divisao'] = () => {
+  const dv = E.aj.divisao;
+  const linha = (k, rotulo, ajuda) => `<div class="campo"><span>${rotulo}</span>
+    <div class="linha-flex"><input data-dv="${k}" inputmode="decimal" value="${dv[k].valor ? String(dv[k].valor).replace('.', ',') : ''}" placeholder="0" style="flex:1;height:48px;border:1px solid var(--linha-forte);border-radius:12px;padding:0 12px;font-size:17px">
+    <div class="segmento" style="width:120px"><button type="button" data-modo="${k}" data-m="%" aria-pressed="${dv[k].modo !== 'R$'}">%</button><button type="button" data-modo="${k}" data-m="R$" aria-pressed="${dv[k].modo === 'R$'}">R$</button></div></div>
+    <span class="ajuda">${ajuda}</span></div>`;
+  abrirFolha(`${topoFolha('Divisão do lucro', 'Todo mês, do lucro líquido')}
+    ${linha('proLabore', '👛 Seu pró-labore', 'O seu salário. Em R$, entra também no cálculo da hora clínica.')}
+    ${linha('reinvestimento', '🌱 Reinvestir na clínica', 'Equipamento, reforma, marketing de crescimento.')}
+    ${linha('cursos', '🎓 Cursos e congressos', 'Separar todo mês para não pesar quando surgir o curso.')}
+    <p class="nota">O que sobrar vira reserva. Na ordem: primeiro o pró-labore, depois reinvestimento e cursos.</p>
+    <div class="botoes"><button class="btn primario" id="dv-ok">Salvar</button></div>`, f => {
+    const modo = { proLabore: dv.proLabore.modo, reinvestimento: dv.reinvestimento.modo, cursos: dv.cursos.modo };
+    $$('[data-modo]', f).forEach(b => b.onclick = () => { modo[b.dataset.modo] = b.dataset.m; $$(`[data-modo="${b.dataset.modo}"]`, f).forEach(x => x.setAttribute('aria-pressed', x === b)); });
+    $('#dv-ok', f).onclick = async () => {
+      const nova = {};
+      for (const k of ['proLabore', 'reinvestimento', 'cursos']) nova[k] = { modo: modo[k], valor: numeroDe($(`[data-dv="${k}"]`, f).value) };
+      await ajustar('divisao', nova); fecharFolha(); render(); aviso('Divisão salva.');
+    };
+  });
+};
+
+/* =====================================================================
    AJUSTES
    ===================================================================== */
 function telaAjustes() {
@@ -1020,14 +1449,17 @@ function telaAjustes() {
       <div class="item-meio"><div class="item-titulo">${esc(x.descricao)}</div><div class="item-sub">vence dia ${x.dia}</div></div>
       <div class="item-fim"><span class="item-valor">${x.valor ? brl(x.valor) : '<span class="nota">sem valor</span>'}</span></div></button></li>`).join('') || '<li class="vazio">Nenhum custo fixo.</li>'}</ul></div>
 
-    <div class="secao"><h2>Procedimentos e retornos</h2><button class="link" data-acao="editar-proc">＋ Adicionar</button></div>
+    <div class="secao"><h2>Procedimentos, preços e retornos</h2><button class="link" data-acao="editar-proc">＋ Adicionar</button></div>
     <div class="cartao"><ul class="lista">${E.aj.procedimentos.filter(p => !p.oculto).map(p => `<li><button class="item" data-acao="editar-proc" data-id="${p.id}">
       <div class="item-icone">${ICONE_AREA[p.area]}</div>
-      <div class="item-meio"><div class="item-titulo">${esc(p.nome)}</div><div class="item-sub">retorno em ${textoPrazo(p.retornoDias)}${p.valor ? ' · ' + brl(p.valor) : ''}</div></div></button></li>`).join('')}</ul></div>
+      <div class="item-meio"><div class="item-titulo">${esc(p.nome)}</div><div class="item-sub">retorno em ${textoPrazo(p.retornoDias)}${p.valor ? ' · ' + brl(p.valor) : ''} · ${p.tempoMin || 0} min</div></div></button></li>`).join('')}</ul></div>
 
-    <div class="secao"><h2>Taxas da maquininha</h2></div>
-    <div class="cartao pad"><div class="dupla">${PAGAMENTOS.map(p => `<label class="campo"><span>${p.nome} (%)</span><input inputmode="decimal" data-taxa="${p.id}" value="${String(E.aj.taxas[p.id] ?? 0).replace('.', ',')}"></label>`).join('')}</div>
-      <p class="nota">Descontadas da receita no cálculo do lucro. Confira no app da sua maquininha.</p></div>
+    <div class="secao"><h2>Taxas da maquininha e do boleto</h2></div>
+    <div class="cartao pad"><div class="grade-taxas">${(E.aj.tarifas.credito || []).map((t, k) => `<label class="campo"><span>Crédito ${k + 1}x (%)</span><input inputmode="decimal" data-tarifa="credito" data-n="${k}" value="${String(t).replace('.', ',')}"></label>`).join('')}
+      <label class="campo"><span>Débito (%)</span><input inputmode="decimal" data-tarifa="debito" value="${String(E.aj.tarifas.debito).replace('.', ',')}"></label>
+      <label class="campo"><span>Boleto (R$ cada)</span><input inputmode="decimal" data-tarifa="boleto" value="${String(E.aj.tarifas.boleto).replace('.', ',')}"></label>
+      <label class="campo"><span>Entrada no boleto (%)</span><input inputmode="decimal" data-tarifa="entradaBoleto" value="${String(E.aj.tarifas.entradaBoleto).replace('.', ',')}"></label></div>
+      <p class="nota">Pix e dinheiro não têm taxa. A entrada (Pix) não paga taxa: a taxa vale só sobre o resto. Taxas novas valem para os próximos lançamentos; os antigos guardam a taxa do dia.</p></div>
 
     <div class="secao"><h2>Mensagem de retorno</h2></div>
     <div class="cartao pad">
@@ -1051,12 +1483,16 @@ function telaAjustes() {
     </div>
 
     <div class="secao"><h2>Sobre</h2></div>
-    <div class="cartao pad"><p class="nota">Clínica · versão 1 (MVP). Os dados ficam só neste aparelho, guardados pelo navegador.
+    <div class="cartao pad"><p class="nota">Clínica · versão 2 (estoque e preços). Os dados ficam só neste aparelho, guardados pelo navegador.
       ${instalado() ? 'App instalado na tela inicial ✓' : comoInstalar()}</p></div>
   `;
 }
 function montarAjustes() {
-  $$('[data-taxa]', tela).forEach(i => i.onchange = async () => { await ajustar('taxas', { ...E.aj.taxas, [i.dataset.taxa]: numeroDe(i.value) }); aviso('Taxa salva.'); });
+  $$('[data-tarifa]', tela).forEach(i => i.onchange = async () => {
+    const t = { ...E.aj.tarifas, credito: [...E.aj.tarifas.credito] };
+    if (i.dataset.tarifa === 'credito') t.credito[+i.dataset.n] = numeroDe(i.value); else t[i.dataset.tarifa] = numeroDe(i.value);
+    await ajustar('tarifas', t); aviso('Taxa salva.');
+  });
   $('#aj-msg', tela).onchange = async e => { await ajustar('mensagem', e.target.value.trim() || MENSAGEM_PADRAO); aviso('Mensagem salva.'); };
   $('#aj-ia', tela).onchange = async e => {
     if (e.target.checked && !$('#aj-chave', tela).value.trim()) { aviso('Cole a chave da API para ligar.'); }
@@ -1097,35 +1533,6 @@ ACOES['editar-fixo'] = d => {
     if (d.id) $('#x-excluir', f).onclick = async () => { await excluirDe('fixos', x.id); fecharFolha(); render(); };
   });
 };
-ACOES['editar-proc'] = d => {
-  const p = d.id ? E.aj.procedimentos.find(y => y.id === d.id) : { id: 'p-' + db.novoId().slice(0, 8), nome: '', area: 'estetica', retornoDias: 90, valor: 0, chaves: [] };
-  const prazos = [[7, '7 dias'], [15, '15 dias'], [30, '1 mês'], [45, '45 dias'], [90, '3 meses'], [120, '4 meses'], [180, '6 meses'], [270, '9 meses'], [365, '1 ano']];
-  abrirFolha(`${topoFolha(d.id ? 'Procedimento' : 'Novo procedimento')}
-    <label class="campo"><span>Nome</span><input id="r-nome" value="${esc(p.nome)}"></label>
-    <div class="campo"><span>Área</span><div class="segmento"><button type="button" data-area="estetica">✨ Estética</button><button type="button" data-area="odonto">🦷 Odontologia</button></div></div>
-    <label class="campo"><span>Retorno em quantos dias</span><input id="r-dias" inputmode="numeric" value="${p.retornoDias}">
-      <div class="opcoes mt">${prazos.map(([n, t]) => `<button type="button" class="chip" data-dias="${n}">${t}</button>`).join('')}</div></label>
-    <label class="campo campo-valor"><span>Preço de costume (opcional, R$)</span><input id="r-valor" inputmode="decimal" value="${valorCampo(p.valor || '')}" placeholder="0,00"><span class="ajuda">Já vem preenchido quando você lança este procedimento.</span></label>
-    <div class="botoes"><button class="btn primario" id="r-salvar">Salvar</button></div>
-    ${d.id ? '<div class="botoes"><button class="btn perigo" id="r-ocultar">Tirar da lista</button></div>' : ''}`, f => {
-    let area = p.area;
-    const marcar = () => $$('[data-area]', f).forEach(b => b.setAttribute('aria-pressed', b.dataset.area === area));
-    marcar();
-    $$('[data-area]', f).forEach(b => b.onclick = () => { area = b.dataset.area; marcar(); });
-    $$('[data-dias]', f).forEach(b => b.onclick = () => { $('#r-dias', f).value = b.dataset.dias; });
-    const gravar = async mudanca => {
-      const lista = E.aj.procedimentos.some(y => y.id === p.id) ? E.aj.procedimentos.map(y => y.id === p.id ? { ...y, ...mudanca } : y) : [...E.aj.procedimentos, { ...p, ...mudanca }];
-      await ajustar('procedimentos', lista); fecharFolha(); render();
-    };
-    $('#r-salvar', f).onclick = () => {
-      const nome = $('#r-nome', f).value.trim();
-      if (!nome) { $('#r-nome', f).focus(); return; }
-      gravar({ nome, area, retornoDias: Math.max(1, parseInt($('#r-dias', f).value) || 90), valor: numeroDe($('#r-valor', f).value) });
-    };
-    if (d.id) $('#r-ocultar', f).onclick = () => gravar({ oculto: true });
-  });
-};
-
 /* ---------- backup ---------- */
 function pedirSenhaNova() {
   return new Promise(ok => {
@@ -1233,6 +1640,7 @@ function montarTela(aba) {
   }
   if (aba === 'resumo') montarGrafico();
   if (aba === 'ajustes') montarAjustes();
+  if (aba === 'precos') montarPrecos();
 }
 
 /* ---------- começo ---------- */
@@ -1248,6 +1656,10 @@ async function iniciar() {
     location.replace(window.CLINICA_NOVO_ENDERECO);
     return;
   }
+  if (!E.aj.insumosIniciados) {
+    for (const x of INSUMOS_PADRAO) if (!E.insumos.some(i => i.id === x.id)) await salvarEm('insumos', { ...x });
+    await ajustar('insumosIniciados', true);
+  }
   if (!E.aj.fixosIniciados) {
     for (const x of FIXOS_PADRAO) await salvarEm('fixos', { ...x });
     await ajustar('fixosIniciados', true);
@@ -1259,6 +1671,7 @@ async function iniciar() {
       /* exemplo novo publicado: troca o exemplo antigo guardado neste navegador */
       if (E.aj.demoVersao !== demo.VERSAO_EXEMPLO) {
         await db.esvaziarDados();
+        await ajustar('insumosIniciados', true);
         for (const x of FIXOS_PADRAO) await db.salvar('fixos', { ...x });
         await demo.semearExemplo();
         await ajustar('demoVersao', demo.VERSAO_EXEMPLO);

@@ -4,12 +4,23 @@
    Nomes e telefones são fictícios.
    ===================================================================== */
 import * as db from './db.js';
-import { hoje, somaDias, somaMeses, mesDe } from './dados.js';
+import { hoje, somaDias, somaMeses, mesDe, PROCEDIMENTOS_PADRAO, INSUMOS_PADRAO, DIVISAO_PADRAO, calcularTaxa, TARIFAS_PADRAO } from './dados.js';
 
-export const VERSAO_EXEMPLO = 2;
+export const VERSAO_EXEMPLO = 3;
+
+const PRECOS = { botox: 1500, labial: 1800, harmonizacao: 4200, bioestimulador: 2400, skinbooster: 1200, limpeza: 280, siso: 650, restauracao: 350, clareamento: 900, canal: 1200, consulta: 200 };
+const ficha = id => (PROCEDIMENTOS_PADRAO.find(p => p.id === id)?.ficha || []).map(f => ({ id: f.insumo, qtd: f.qtd }));
+const pagto = p => p === 'parcelado' ? 'credito' : p;
 
 export async function semearExemplo() {
   const h = hoje();
+  for (const x of INSUMOS_PADRAO) await db.salvar('insumos', { ...x });
+  await db.gravarAjuste('procedimentos', PROCEDIMENTOS_PADRAO.map(p => ({ ...p, valor: PRECOS[p.id] || 0 })));
+  await db.gravarAjuste('divisao', { ...DIVISAO_PADRAO, proLabore: { modo: 'R$', valor: 4000 } });
+  /* contagem inicial do estoque, há 6 meses */
+  const inicio = somaMeses(h, -6);
+  for (const [id, q] of [['toxina', 150], ['ah', 4], ['bio', 2], ['agulha', 80], ['canula', 6], ['anestesico', 30], ['resina', 3], ['clareador', 2]])
+    await db.salvar('movimentos', { insumoId: id, qtd: q, data: inicio, motivo: 'Contagem inicial', exemplo: true });
   const inicioMes = mesDe(h) + '-01';
   const noMes = atras => { const d = somaDias(h, -atras); return d < inicioMes ? inicioMes : d; };
   const pacientes = [
@@ -40,7 +51,10 @@ export async function semearExemplo() {
     const area = ['botox', 'labial', 'harmonizacao', 'bioestimulador'].includes(procedimento) ? 'estetica' : 'odonto';
     const retorno = somaDias(data, ret);
     const velho = retorno < somaDias(h, -20);
-    await db.salvar('atendimentos', { pacienteId: ids[p], procedimento, area, data, valor, pagamento, taxa, status, retorno, retornoFeito: velho, parcelas: pagamento === 'parcelado' ? 3 : null, exemplo: true });
+    const parcelas = pagamento === 'parcelado' ? 3 : pagamento === 'credito' ? 1 : pagamento === 'boleto' ? 2 : null;
+    const entrada = pagamento === 'boleto' ? Math.round(valor * 0.3) : 0;
+    const taxaValor = calcularTaxa({ valor, pagamento: pagto(pagamento), parcelas, entrada }, TARIFAS_PADRAO).taxa;
+    await db.salvar('atendimentos', { pacienteId: ids[p], procedimento, area, data, valor, pagamento: pagto(pagamento), parcelas, entrada, taxaValor, status, retorno, retornoFeito: velho, insumos: ficha(procedimento), exemplo: true });
   }
   /* mais atendimentos no mês atual: um mês bom, com lucro */
   const doMes = [
@@ -51,7 +65,9 @@ export async function semearExemplo() {
   for (const [p, procedimento, atras, valor, pagamento, taxa, ret] of doMes) {
     const data = noMes(atras);
     const area = ['botox', 'labial', 'harmonizacao', 'bioestimulador'].includes(procedimento) ? 'estetica' : 'odonto';
-    await db.salvar('atendimentos', { pacienteId: ids[p], procedimento, area, data, valor, pagamento, taxa, status: 'recebido', retorno: somaDias(data, ret), retornoFeito: false, parcelas: pagamento === 'parcelado' ? 3 : null, exemplo: true });
+    const parcelas = pagamento === 'parcelado' ? 10 : pagamento === 'credito' ? 1 : null;
+    const taxaValor = calcularTaxa({ valor, pagamento: pagto(pagamento), parcelas }, TARIFAS_PADRAO).taxa;
+    await db.salvar('atendimentos', { pacienteId: ids[p], procedimento, area, data, valor, pagamento: pagto(pagamento), parcelas, taxaValor, status: 'recebido', retorno: somaDias(data, ret), retornoFeito: false, insumos: ficha(procedimento), exemplo: true });
   }
 
   /* receita dos meses anteriores, para o gráfico de 6 meses */
@@ -76,9 +92,9 @@ export async function semearExemplo() {
       if (i === 0 && f.descricao !== 'Aluguel' && f.descricao !== 'Condomínio') continue; // deixa alguns para "lançar fixos"
       await db.salvar('despesas', { fixoId: f.id, descricao: f.descricao, categoria: f.categoria, valor: v, data, vencimento: data, status: i === 0 && data >= h ? 'a_pagar' : 'pago', exemplo: true });
     }
-    await db.salvar('despesas', { descricao: 'Toxina 100U, Dental Cremer', categoria: 'toxina', valor: 1890, data: `${ym}-08`, status: 'pago', exemplo: true });
+    await db.salvar('despesas', { descricao: 'Toxina 100U, Dental Cremer', categoria: 'toxina', valor: 1890, data: `${ym}-08`, status: 'pago', insumoId: 'toxina', qtdCompra: 1, porEmbalagem: 100, exemplo: true });
     await db.salvar('despesas', { descricao: 'Luvas, gaze e sugadores', categoria: 'descartaveis', valor: 260, data: `${ym}-12`, status: 'pago', exemplo: true });
-    if (i % 2 === 0) await db.salvar('despesas', { descricao: 'Ácido hialurônico (2 seringas)', categoria: 'preenchedor', valor: 1100, data: `${ym}-18`, status: 'pago', exemplo: true });
+    if (i % 2 === 0) await db.salvar('despesas', { descricao: 'Ácido hialurônico (2 seringas)', categoria: 'preenchedor', valor: 1100, data: `${ym}-18`, status: 'pago', insumoId: 'ah', qtdCompra: 2, porEmbalagem: 1, exemplo: true });
   }
   await db.salvar('despesas', { descricao: 'Resina e anestésico, Dental Speed', categoria: 'material', valor: 890.5, data: somaDias(h, -3), vencimento: somaDias(h, 3), status: 'a_pagar', exemplo: true });
 }

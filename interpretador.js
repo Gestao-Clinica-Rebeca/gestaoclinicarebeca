@@ -79,7 +79,7 @@ export function acharValores(trecho) {
     if (/\b(dia|dias|dia de|em|para|pra)\s*$/.test(antes) && !m[1] && !m[5] && /^\s*(\/|de\s+(jan|fev|mar|abr|mai|jun|jul|ago|set|out|nov|dez)|dias?\b|semanas?\b|mes(es)?\b|meses\b|anos?\b)/.test(depois + ' ')) continue;
     if (/\bdia\s*$/.test(antes) && !m[1] && !m[5]) continue;                     // "dia 10"
     if (/^\s*(x\b|vezes|parcelas?)/.test(depois) && !m[1]) continue;             // "3x", "3 vezes"
-    if (/^\s*(dias?|semanas?|mes(es)?|meses|anos?|horas?|unidades|unidade|ml|u\b|%|por cento|frascos?|caixas?|seringas?|ampolas?|pacotes?|kits?|pecas?|tubos?|rolos?|vidros?|potes?|pares?|un\b|und\b|x\b)/.test(depois) && !m[1] && !m[5]) continue;
+    if (/^\s*(dias?|semanas?|mes(es)?|meses|anos?|horas?|unidades|unidade|ml|u\b|%|por cento|frascos?|boletos?|caixas?|seringas?|ampolas?|pacotes?|kits?|pecas?|tubos?|rolos?|vidros?|potes?|pares?|un\b|und\b|x\b)/.test(depois) && !m[1] && !m[5]) continue;
     if (/^\s*\/\s*\d/.test(depois)) continue;                                   // "10/12"
     if (/\/\s*$/.test(antes)) continue;
     let v = Number(inteiro) + (m[3] ? Number(m[3].padEnd(2, '0')) / 100 : 0);
@@ -160,15 +160,27 @@ export function acharProcedimento(t, procedimentos = PROCEDIMENTOS_PADRAO) {
   return melhor;
 }
 function acharPagamento(t) {
+  /* "30% de entrada no pix e o resto em 5 boletos": o pix é só da entrada */
+  t = t.replace(/(entrada)\s*(?:no|em|via|de)\s*(?:pix|dinheiro|especie)/g, '$1');
+  const ent = t.match(/(\d{1,2})\s*(?:%|por cento)\s*(?:de\s+)?entrada|entrada\s+(?:de\s+)?(\d{1,2})\s*(?:%|por cento)/);
+  const entradaPct = ent ? +(ent[1] || ent[2]) : null;
+  const boletos = t.match(/\b(\d{1,2})\s*boletos\b/);
   const parc = t.match(/\b(\d{1,2})\s*(?:x\b|vezes|parcelas)/);
-  if (parc && +parc[1] > 1) return { pagamento: 'parcelado', parcelas: +parc[1] };
-  if (/parcelad/.test(t)) return { pagamento: 'parcelado', parcelas: null };
-  if (/\bpix\b/.test(t)) return { pagamento: 'pix' };
-  if (/\bdebito\b/.test(t)) return { pagamento: 'debito' };
-  if (/\bcredito\b|\bcartao\b|maquininha/.test(t)) return { pagamento: 'credito' };
-  if (/\bdinheiro\b|\bespecie\b|\bcash\b/.test(t)) return { pagamento: 'dinheiro' };
-  if (/\bboleto\b|transferencia|\bted\b|\bdoc\b/.test(t)) return { pagamento: 'boleto' };
-  return { pagamento: null };
+  if (boletos) return { pagamento: 'boleto', parcelas: +boletos[1], entradaPct };
+  if (/\bboleto\b/.test(t) && parc) return { pagamento: 'boleto', parcelas: +parc[1], entradaPct };
+  if (parc && +parc[1] >= 1 && !/\bpix\b|\bdinheiro\b/.test(t)) return { pagamento: 'credito', parcelas: +parc[1], entradaPct };
+  if (/parcelad/.test(t)) return { pagamento: 'credito', parcelas: null, entradaPct };
+  if (/\bpix\b/.test(t)) return { pagamento: 'pix', entradaPct };
+  if (/\bdebito\b/.test(t)) return { pagamento: 'debito', entradaPct };
+  if (/\bcredito\b|\bcartao\b|maquininha/.test(t)) return { pagamento: 'credito', parcelas: 1, entradaPct };
+  if (/\bdinheiro\b|\bespecie\b|\bcash\b/.test(t)) return { pagamento: 'dinheiro', entradaPct };
+  if (/\bboleto\b|transferencia|\bted\b|\bdoc\b/.test(t)) return { pagamento: 'boleto', parcelas: 1, entradaPct };
+  return { pagamento: null, entradaPct };
+}
+/* "comprei 3 frascos de botox" → 3 (para o estoque) */
+function acharQuantidade(t) {
+  const m = t.match(/\b(\d{1,3}(?:[.,]\d+)?)\s*(frascos?|caixas?|seringas?|ampolas?|kits?|unidades|tubetes?|pacotes?|tubos?)\b/);
+  return m ? Number(m[1].replace(',', '.')) : null;
 }
 const VERBO_DESPESA = /\b(paguei|gastei|gasto|comprei|compra|custou|custo|conta|boleto|despesa|vence|vencimento|debitou|mensalidade|fatura)\b/;
 const VERBO_ATEND = /\b(atendi|atendimento|recebi|cobrei|paciente|cliente|fiz|fizemos|aplicacao|apliquei|consulta|procedimento|ganhei)\b/;
@@ -217,6 +229,7 @@ function quebrar(texto) {
     const temValor = acharValores(p).length > 0;
     const verbo = VERBO_DESPESA.test(semAcento(p)) || VERBO_ATEND.test(semAcento(p));
     if (!atual) { atual = { texto: p, valor: temValor }; continue; }
+    if (/^(?:e\s+)?(?:o\s+)?(?:resto|restante|saldo)\b/i.test(semAcento(p))) { atual.texto += ', ' + p; continue; }
     if (temValor && atual.valor) { grupos.push(atual); atual = { texto: p, valor: true }; continue; }
     if (!temValor && atual.valor && verbo && /^(paguei|gastei|comprei|recebi|atendi|fiz)/.test(semAcento(p))) {
       grupos.push(atual); atual = { texto: p, valor: false }; continue;
@@ -243,7 +256,7 @@ export function interpretar(texto, { base = hoje(), procedimentos = PROCEDIMENTO
     const valor = melhorValor(trecho);
     const categoria = acharCategoria(t);
     const procedimento = acharProcedimento(t, procedimentos);
-    const ehDespesa = VERBO_DESPESA.test(t) && !/\b(recebi|atendi|cobrei)\b/.test(t);
+    const ehDespesa = VERBO_DESPESA.test(t) && !/\b(recebi|atendi|cobrei)\b/.test(t) && !(procedimento && /\b(fiz|apliquei|paciente)\b/.test(t));
     const ehAtend = !ehDespesa && (VERBO_ATEND.test(t) || (procedimento && !categoria) || (procedimento && /\b(n[ao]|d[ao]) [A-Z]/.test(trecho)));
     const data = acharData(t, base) || dataGeral;
     const pag = acharPagamento(t);
@@ -259,7 +272,8 @@ export function interpretar(texto, { base = hoje(), procedimentos = PROCEDIMENTO
         data,
         pagamento: pag.pagamento,
         parcelas: pag.parcelas || null,
-        status: /(vai pagar|vai me pagar|fica(?:ndo|ou)? devendo|a receber|depois|pendente|fiado|nao pagou|ainda nao pagou|vai transferir)/.test(t) ? 'a_receber' : 'recebido',
+        entradaPct: pag.entradaPct,
+        status: pag.pagamento === 'boleto' || /(vai pagar|vai me pagar|fica(?:ndo|ou)? devendo|a receber|depois|pendente|fiado|nao pagou|ainda nao pagou|vai transferir)/.test(t) ? 'a_receber' : 'recebido',
         retorno: acharRetorno(t, data),
         origem: trecho
       });
@@ -275,6 +289,7 @@ export function interpretar(texto, { base = hoje(), procedimentos = PROCEDIMENTO
         vencimento: acharVencimento(t, base),
         status: /(falta pagar|a pagar|ainda nao paguei|nao paguei|vou pagar|pendente|vence|vencimento|boleto)/.test(t) && !/\b(paguei|pago)\b/.test(t) ? 'a_pagar' : 'pago',
         pagamento: pag.pagamento,
+        quantidade: acharQuantidade(t),
         origem: trecho
       });
     }

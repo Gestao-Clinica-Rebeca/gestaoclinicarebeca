@@ -69,16 +69,16 @@ a { color: inherit; }
 .abas {
   position: fixed; inset: auto 0 0; z-index: 20;
   height: calc(var(--abas) + var(--seguro-baixo)); padding-bottom: var(--seguro-baixo);
-  display: grid; grid-template-columns: repeat(5, 1fr); align-items: center;
+  display: grid; grid-template-columns: repeat(6, 1fr); align-items: center;
   background: rgba(255, 255, 255, .97); border-top: 1px solid var(--linha);
   backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
 }
-.abas a { position: relative; display: flex; flex-direction: column; align-items: center; gap: 2px; text-decoration: none; color: var(--suave); font-size: 11px; padding: 8px 0; }
+.abas a { position: relative; display: flex; flex-direction: column; align-items: center; gap: 2px; text-decoration: none; color: var(--suave); font-size: 10.5px; padding: 8px 0; }
 .abas a svg { width: 23px; height: 23px; }
 .abas a[aria-current="page"] { color: var(--escuro); font-weight: 600; }
 .abas a[aria-current="page"] svg { stroke-width: 2.1; }
 .aba-mais {
-  justify-self: center; width: 58px; height: 58px; margin-top: -26px; border-radius: 50%;
+  justify-self: center; width: 54px; height: 54px; margin-top: -24px; border-radius: 50%;
   background: var(--escuro); color: #fff; display: grid; place-items: center;
   box-shadow: 0 6px 18px rgba(44, 32, 32, .28); border: 4px solid var(--creme);
 }
@@ -310,3 +310,31 @@ button.item:active, a.item:active { background: var(--rose-claro); }
   .retorno .btn-whats span { display: none; }
   .retorno .btn-whats svg { width: 24px; height: 24px; }
 }
+
+/* ---------- v2: finanças, estoque e preços ---------- */
+.abas-topo { margin: 0 0 12px; }
+.abas-topo a { display: grid; place-items: center; height: 38px; border-radius: 9px; font-weight: 600; font-size: 14.5px; color: var(--suave); text-decoration: none; }
+.abas-topo a[aria-pressed="true"] { background: var(--papel); color: var(--escuro); box-shadow: 0 1px 3px rgba(0, 0, 0, .1); }
+.conta-mini { margin: 4px 0 14px; padding: 4px 14px; background: var(--papel); border: 1px solid var(--linha); border-radius: 12px; font-size: 14.5px; }
+.conta-mini:empty { display: none; }
+.conta-mini .conta tr.total td { font-size: 15.5px; }
+.conta small, .conta-mini small { font-weight: 400; color: var(--suave); }
+.mat-linha { gap: 8px; }
+.mat-linha input { width: 72px; height: 40px; border: 1px solid var(--linha-forte); border-radius: 10px; padding: 0 8px; text-align: right; font-weight: 600; background: var(--papel); }
+.mat-un { font-size: 13px; color: var(--suave); min-width: 34px; }
+.mat-linha .icone-btn { width: 36px; height: 36px; }
+.mat-linha .icone-btn svg { width: 18px; height: 18px; }
+#a-mat .item-sub, #r-ficha .item-sub { white-space: normal; }
+.preco-cartao { display: block; width: 100%; text-align: left; margin-top: 10px; }
+.preco-topo { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 10px; font-size: 16px; }
+.preco-grade { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 8px; }
+.preco-grade span { display: block; font-size: 12px; color: var(--suave); }
+.preco-grade b { font-size: 16px; font-variant-numeric: tabular-nums; }
+.preco-cartao .nota + .nota { margin-top: 2px; }
+.rotulo-grande { font-size: 13px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--suave); }
+.hora-valor { font-family: var(--serif); font-size: 40px; font-weight: 600; line-height: 1.1; margin: 4px 0 6px; }
+.hora-valor small { font-family: var(--sans); font-size: 15px; color: var(--suave); font-weight: 500; margin-left: 4px; }
+.grade-taxas { display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; }
+.secao button.link, button.link { color: var(--receita); font-weight: 500; }
+small.negativo, .negativo small { color: var(--critico); }
+#a-mat .item-titulo, #r-ficha .item-titulo { white-space: normal; font-size: 15px; }
