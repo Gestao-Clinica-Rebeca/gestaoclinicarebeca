@@ -341,3 +341,9 @@ small.negativo, .negativo small { color: var(--critico); }
 .repasse { margin: 8px 0 4px; font-size: 14px; color: var(--alerta); }
 .repasse.ok { color: var(--bom); }
 .repasse .link { font-size: 14px; text-decoration: underline; }
+.veredito { border-radius: 12px; padding: 10px 12px; margin-bottom: 8px; background: var(--receita-claro); }
+.veredito b { display: block; font-size: 16.5px; }
+.veredito span { display: block; font-size: 14px; color: var(--suave); margin-top: 2px; }
+.veredito.ok { background: #e9f3ec; } .veredito.ok b { color: var(--bom); }
+.veredito.ajuste { background: var(--alerta-claro); } .veredito.ajuste b { color: #8a5a12; }
+.veredito.ruim { background: var(--critico-claro); } .veredito.ruim b { color: var(--critico); }

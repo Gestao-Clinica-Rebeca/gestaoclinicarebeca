@@ -1347,18 +1347,19 @@ function telaPrecos() {
     <div class="secao"><h2>Procedimentos</h2><button class="link" data-acao="editar-proc">＋ Adicionar</button></div>
     ${lista.map(p => {
       const c = precoDe(p), ref = REFERENCIAS[p.id];
+      const meta = String(E.aj.preco.margemPct).replace('.', ',') + '%';
+      const base = c.preco || c.sugerido;
+      let cls, titulo, sub;
+      if (c.preco && c.preco >= c.sugerido) { cls = 'ok'; titulo = `✓ ${brl(c.preco)} está bom`; sub = `Você fica com ${brl(c.lucroPix)} por atendimento (${pct(c.margemPix)} de lucro).`; }
+      else if (c.preco && c.lucroPix > 0) { cls = 'ajuste'; titulo = `Para ter ${meta} de lucro, cobre ${brl(c.sugerido)}`; sub = `Com ${brl(c.preco)} você fica com ${brl(c.lucroPix)} (${pct(c.margemPix)}). Ainda dá lucro, só que menos que a sua meta.`; }
+      else if (c.preco) { cls = 'ruim'; titulo = `✗ ${brl(c.preco)} não paga os custos`; sub = `Cobre pelo menos ${brl(c.sugerido)} para ter ${meta} de lucro.`; }
+      else { cls = 'vazio-p'; titulo = `Cobre ${brl(c.sugerido)} no Pix`; sub = `para ter ${meta} de lucro. Toque para colocar o seu preço.`; }
       return `<button class="cartao pad preco-cartao" data-acao="editar-proc" data-id="${p.id}">
         <div class="preco-topo"><strong>${ICONE_AREA[p.area]} ${esc(p.nome)}</strong>${posicaoMercado(c.preco, ref)}</div>
-        <div class="preco-grade">
-          <div><span>Seu preço</span><b>${c.preco ? brl(c.preco) : '—'}</b></div>
-          <div><span>Mínimo p/ ${String(E.aj.preco.margemPct).replace('.', ',')}% de lucro</span><b>${c.sugerido ? brl(c.sugerido) : '—'}</b></div>
-          <div><span>Custo</span><b>${brl(c.custo)}</b></div>
-        </div>
-        <p class="nota">${(p.ficha || []).length || c.material ? `Material ${brl(c.material)}` : 'Sem material na ficha'} · ${p.tempoMin || 0} min de cadeira</p>
-        ${c.preco ? `<p class="nota"><b class="${c.lucroPix >= 0 ? 'positivo' : 'negativo'}">${c.preco >= c.sugerido ? '✓ Seu preço cobre os custos e o lucro.' : c.lucroPix > 0 ? '⚠️ Cobre os custos, mas com menos lucro do que você quer.' : '✗ Seu preço não cobre os custos.'}</b> Você fica com ${brl(c.lucroPix)} (${pct(c.margemPix)}).</p>
-        <p class="nota"><b>Cobre:</b> Pix ${brl(c.preco)} · 1x ${brl(cobrar(c.preco, 'credito', 1))} · 5x ${brl(cobrar(c.preco, 'credito', 5))} · 10x ${brl(cobrar(c.preco, 'credito', 10))} <small>(taxa embutida; toque para ver todas)</small></p>` : ''}
+        <div class="veredito ${cls}"><b>${titulo}</b><span>${sub}</span></div>
+        ${base ? `<p class="nota">No cartão em 10x, cobre ${brl(cobrar(base, 'credito', 10))} para receber o mesmo.</p>` : ''}
         ${ref ? `<p class="nota">Mercado: acessível ${faixa(ref.acessivel)} · premium ${faixa(ref.premium)}</p>` : ''}
-        ${semPreco(p).length ? `<p class="nota" style="color:var(--alerta)">⚠️ Falta o preço de ${semPreco(p).map(esc).join(', ')}: lance uma compra no Estoque.</p>` : ''}
+        ${semPreco(p).length ? `<p class="nota" style="color:var(--alerta)">Falta o preço de ${semPreco(p).map(esc).join(', ')} (Estoque) para a conta ficar exata.</p>` : ''}
       </button>`;
     }).join('')}
 
