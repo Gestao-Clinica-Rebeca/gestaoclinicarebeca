@@ -347,3 +347,7 @@ small.negativo, .negativo small { color: var(--critico); }
 .veredito.ok { background: #e9f3ec; } .veredito.ok b { color: var(--bom); }
 .veredito.ajuste { background: var(--alerta-claro); } .veredito.ajuste b { color: #8a5a12; }
 .veredito.ruim { background: var(--critico-claro); } .veredito.ruim b { color: var(--critico); }
+.tres-campos { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.tres-campos label { display: block; }
+.tres-campos small { display: block; font-size: 12.5px; color: var(--suave); margin-bottom: 4px; }
+.tres-campos input { width: 100%; height: 48px; border: 1px solid var(--linha-forte); border-radius: 12px; padding: 0 12px; font-size: 17px; background: var(--papel); }

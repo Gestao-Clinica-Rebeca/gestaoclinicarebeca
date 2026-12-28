@@ -32,6 +32,7 @@ Toda decisão nova entra aqui, com data e porquê. Antes de construir, a arquite
 | dez/2026 | Aba **Finanças** junta Resumo e Lançamentos; barra com Início, Pacientes, Finanças, +, Estoque, Preços | Seis destinos não cabem como abas separadas num celular. |
 | dez/2026 | Mensagem de retorno continua **um toque por paciente** (wa.me), sem envio automático | Envio automático exige a API oficial do WhatsApp Business (Meta), servidor, modelos aprovados e custo por mensagem. Fica para a fase 2. |
 | dez/2026 | **Taxa embutida no preço**: o preço do procedimento é o do Pix; no cartão, débito ou boleto o valor do atendimento sobe para ela receber o mesmo líquido (com botão para não repassar) | Pedido da Rebeca: repassar o juros ao paciente em vez de aceitar lucro menor. Fórmula: total × (entrada + resto × (1 − taxa)) = preço do Pix; boleto soma R$ 2,50 por boleto. |
+| dez/2026 | **Orçamento paciente a paciente**: material, tempo (avaliação + procedimento + retorno) e lucro % ajustáveis por caso; cada procedimento guarda só o padrão, com tempos e lucro próprios. O custo da hora continua geral | Pedido do Fred: o tempo e o lucro mudam de paciente para paciente. A hora clínica fica geral porque aluguel, condomínio e secretária custam o mesmo no mês, seja qual for o caso. Do orçamento sai a mensagem de WhatsApp e o lançamento do atendimento, com material e tempo já preenchidos. |
 
 ## Perguntas em aberto
 
