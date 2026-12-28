@@ -338,3 +338,6 @@ button.item:active, a.item:active { background: var(--rose-claro); }
 .secao button.link, button.link { color: var(--receita); font-weight: 500; }
 small.negativo, .negativo small { color: var(--critico); }
 #a-mat .item-titulo, #r-ficha .item-titulo { white-space: normal; font-size: 15px; }
+.repasse { margin: 8px 0 4px; font-size: 14px; color: var(--alerta); }
+.repasse.ok { color: var(--bom); }
+.repasse .link { font-size: 14px; text-decoration: underline; }

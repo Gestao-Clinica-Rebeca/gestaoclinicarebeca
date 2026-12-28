@@ -1,7 +1,7 @@
 /* Rode com: node testes/interpretador.test.js  (dentro de clinica/) */
 import assert from 'node:assert/strict';
 import { interpretar, extensoParaNumero } from '../interpretador.js';
-import { contasDoMes, calcularTaxa, saldoEstoque, custoUnidade, precificar, dividirLucro, TARIFAS_PADRAO } from '../dados.js';
+import { contasDoMes, calcularTaxa, saldoEstoque, custoUnidade, precificar, dividirLucro, TARIFAS_PADRAO, precoRepassado } from '../dados.js';
 
 const base = '2026-11-20';
 const so = (txt) => interpretar(txt, { base });
@@ -81,6 +81,13 @@ caso('precificação', () => {
 caso('divisão do lucro', () => {
   const d = dividirLucro(10000, { proLabore: { modo: 'R$', valor: 8000 }, reinvestimento: { modo: '%', valor: 15 }, cursos: { modo: '%', valor: 10 } });
   assert.equal(d.proLabore.valor, 8000); assert.equal(d.reinvestimento.valor, 1500); assert.equal(d.cursos.valor, 500); assert.equal(d.cursos.falta, 500); assert.equal(d.reserva, 0);
+});
+caso('repassar a taxa ao paciente', () => {
+  assert.equal(precoRepassado(450, { pagamento: 'credito', parcelas: 10 }), 512.41);
+  assert.equal(precoRepassado(450, { pagamento: 'pix' }), 450);
+  assert.equal(precoRepassado(2400, { pagamento: 'boleto', parcelas: 3, entradaPct: 30 }), 2407.5);
+  const t = precoRepassado(1000, { pagamento: 'credito', parcelas: 5, entradaPct: 30 });
+  assert.equal(Math.round(calcularTaxa({ valor: t, pagamento: 'credito', parcelas: 5, entrada: t * 0.3 }).liquido), 1000);
 });
 console.log(`\n${ok} ok, ${falhas} falha(s)`);
 process.exit(falhas ? 1 : 0);

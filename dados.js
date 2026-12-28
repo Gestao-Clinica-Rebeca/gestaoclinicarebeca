@@ -135,6 +135,17 @@ export function calcularTaxa({ valor, pagamento, parcelas, entrada }, tarifas = 
   taxa = Math.round(taxa * 100) / 100;
   return { taxa, liquido: Math.round((v - taxa) * 100) / 100, entrada: ent, resto, texto };
 }
+/* Preço que deixa o MESMO líquido do Pix, com a taxa embutida (repassada ao paciente).
+   Cartão com entrada p no Pix: total × (p + (1 − p)(1 − taxa)) = base. Boleto: base + R$ por boleto. */
+export function precoRepassado(base, { pagamento, parcelas, entradaPct = 0 }, tarifas = TARIFAS_PADRAO) {
+  const b = Number(base) || 0;
+  const p = Math.min(1, Math.max(0, (Number(entradaPct) || 0) / 100));
+  let total = b;
+  if (pagamento === 'credito' || pagamento === 'parcelado') total = b / (1 - (1 - p) * taxaCredito(tarifas, parcelas) / 100);
+  else if (pagamento === 'debito') total = b / (1 - (1 - p) * (tarifas.debito || 0) / 100);
+  else if (pagamento === 'boleto') total = b + (parseInt(parcelas) || 1) * (tarifas.boleto || 0);
+  return Math.round(total * 100) / 100;
+}
 /* taxa em R$ de um atendimento já salvo (os antigos guardavam só a %) */
 export const taxaDe = a => a.taxaValor ?? ((a.valor || 0) * (a.taxa || 0) / 100);
 

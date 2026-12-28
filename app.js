@@ -7,7 +7,7 @@ import * as db from './db.js';
 import {
   CATEGORIAS, CATEGORIA, PROCEDIMENTOS_PADRAO, AREAS, PAGAMENTOS, FIXOS_PADRAO, MENSAGEM_PADRAO,
   INSUMOS_PADRAO, REFERENCIAS, TARIFAS_PADRAO, DIVISAO_PADRAO, nomePagamento, taxaCredito, calcularTaxa, taxaDe,
-  saldoEstoque, custoUnidade, horaClinica, precificar, dividirLucro, sugerirCursos,
+  saldoEstoque, custoUnidade, precoRepassado, horaClinica, precificar, dividirLucro, sugerirCursos,
   brl, brlCurto, pct, numeroDe, hoje, somaDias, somaMeses, diasEntre, mesDe, nomeMes, nomeMesCurto, somaMesYM,
   dataCurta, dataLonga, quando, textoPrazo, semAcento, primeiroNome, telefoneWhats, telefoneBonito, contasDoMes, dataDe
 } from './dados.js';
@@ -662,6 +662,12 @@ function formAtendimento(dados = {}, fila = null) {
     };
     const pagAtual = () => f.querySelector('[data-pag][aria-pressed="true"]')?.dataset.pag || null;
     let entradaManual = editando || a.entrada !== undefined;
+    let entPct = a.entradaPct ?? null;
+    /* taxa embutida: o preço de costume é o do Pix; no cartão ou boleto o valor sobe para ela receber o mesmo */
+    let digitado = editando || !!a.origem;
+    let basePix = proc(a.procedimento).valor || numeroDe(a.valor);
+    let repasse = !digitado && !!proc(a.procedimento).valor;
+    const temTaxa = pg => pg === 'credito' || pg === 'boleto' || pg === 'debito';
     let parcAtual = a.parcelas || 1;
     const montarParcelas = () => {
       const pg = pagAtual();
@@ -686,20 +692,36 @@ function formAtendimento(dados = {}, fila = null) {
       $$('[data-mat-tirar]', f).forEach(b => b.onclick = () => { mat.splice(+b.dataset.matTirar, 1); matMexido = true; desenharMat(); infoTaxa(); });
     };
     const infoTaxa = () => {
-      const pg = pagAtual(), valor = numeroDe(el('a-valor').value);
-      if ((pg === 'credito' || pg === 'boleto') && !entradaManual) {
-        const pct = pg === 'boleto' ? (E.aj.tarifas.entradaBoleto ?? 30) : 0;
+      const pg = pagAtual();
+      const comEnt = pg === 'credito' || pg === 'boleto';
+      const pctPadrao = pg === 'boleto' ? (E.aj.tarifas.entradaBoleto ?? 30) : 0;
+      const pctUsado = !comEnt ? 0 : entPct ?? (entradaManual ? (numeroDe(el('a-ent').value) / (numeroDe(el('a-valor').value) || 1)) * 100 : pctPadrao);
+      const alvo = basePix > 0 && temTaxa(pg) ? precoRepassado(basePix, { pagamento: pg, parcelas: parcAtual, entradaPct: pctUsado }, E.aj.tarifas) : basePix;
+      if (repasse && basePix > 0) el('a-valor').value = valorCampo(alvo);
+      const valor = numeroDe(el('a-valor').value);
+      if (comEnt && (!entradaManual || entPct !== null)) {
+        const pct = entPct ?? pctPadrao;
         el('a-ent').value = pct && valor ? valorCampo(Math.round(valor * pct) / 100) : '';
       }
       const entrada = pg === 'credito' || pg === 'boleto' ? numeroDe(el('a-ent').value) : 0;
       const t = calcularTaxa({ valor, pagamento: pg, parcelas: parcAtual, entrada }, E.aj.tarifas);
       const material = mat.reduce((s, u) => s + (Number(u.qtd) || 0) * custoInsumo(u.id), 0);
       if (!(valor > 0)) { el('a-taxa-info').innerHTML = ''; return; }
-      el('a-taxa-info').innerHTML = `<table class="conta">
+      const parcela = comEnt && parcAtual > 1 ? ` (${parcAtual} × ${brl((alvo - (alvo * pctUsado / 100)) / parcAtual)})` : '';
+      const dica = !(basePix > 0 && temTaxa(pg)) ? ''
+        : Math.abs(valor - alvo) < 0.01
+          ? `<p class="repasse ok">✓ Taxa embutida${parcela ? ` · ${parcAtual}x de ${brl((valor - valor * pctUsado / 100) / parcAtual)}` : ''}: você recebe o mesmo que ${brl(basePix)} no Pix.${basePix !== valor ? ` <button type="button" class="link" data-repasse="0">Cobrar ${brl(basePix)} sem repassar</button>` : ''}</p>`
+          : `<p class="repasse">Para receber o mesmo que ${brl(basePix)} no Pix, cobre <b>${brl(alvo)}</b>${parcela}. <button type="button" class="link" data-repasse="1">Cobrar ${brl(alvo)}</button></p>`;
+      el('a-taxa-info').innerHTML = dica + `<table class="conta">
         ${t.entrada ? `<tr><td>Entrada no Pix</td><td>${brl(t.entrada)}</td></tr><tr><td>Resto ${pg === 'boleto' ? `em ${parcAtual} boleto${parcAtual > 1 ? 's' : ''}` : `no cartão ${parcAtual}x`}</td><td>${brl(t.resto)}${parcAtual > 1 ? ` <small>(${parcAtual} × ${brl(t.resto / parcAtual)})</small>` : ''}</td></tr>` : ''}
         <tr><td class="menos">− Taxa ${t.texto ? `<small>(${esc(t.texto)})</small>` : ''}</td><td class="menos">${brl(t.taxa)}</td></tr>
         ${material ? `<tr><td class="menos">− Material usado</td><td class="menos">${brl(material)}</td></tr>` : ''}
         <tr class="total"><td>Sobra deste atendimento</td><td class="${valor - t.taxa - material >= 0 ? 'positivo' : 'negativo'}">${brl(valor - t.taxa - material)}</td></tr></table>`;
+      $$('[data-repasse]', f).forEach(b => b.onclick = () => {
+        repasse = b.dataset.repasse === '1';
+        if (!repasse) el('a-valor').value = valorCampo(basePix);
+        infoTaxa();
+      });
     };
     const marcarStatus = st => $$('[data-st]', f).forEach(b => b.setAttribute('aria-pressed', b.dataset.st === st));
     marcarStatus(a.status);
@@ -707,14 +729,15 @@ function formAtendimento(dados = {}, fila = null) {
     $$('[data-pag]', f).forEach(b => b.onclick = () => {
       $$('[data-pag]', f).forEach(x => x.setAttribute('aria-pressed', x === b));
       if (b.dataset.pag === 'boleto' && !editando) marcarStatus('a_receber');
-      if (!editando) entradaManual = false;
+      if (!editando) { entradaManual = false; entPct = null; }
       montarParcelas(); infoTaxa();
     });
     el('a-parc').onchange = () => { parcAtual = parseInt(el('a-parc').value) || 1; infoTaxa(); };
-    el('a-ent').oninput = () => { entradaManual = true; infoTaxa(); };
+    el('a-ent').oninput = () => { entradaManual = true; entPct = null; infoTaxa(); };
     $$('[data-ent]', f).forEach(b => b.onclick = () => {
       entradaManual = true;
       const v = numeroDe(el('a-valor').value);
+      entPct = +b.dataset.ent;
       el('a-ent').value = +b.dataset.ent && v ? valorCampo(Math.round(v * +b.dataset.ent) / 100) : '';
       infoTaxa();
     });
@@ -728,7 +751,7 @@ function formAtendimento(dados = {}, fila = null) {
     el('a-proc').onchange = () => {
       const pr = proc(el('a-proc').value);
       if (!retornoManual) el('a-retorno').value = somaDias(el('a-data').value || hoje(), pr.retornoDias);
-      if (!el('a-valor').value && pr.valor) el('a-valor').value = valorCampo(pr.valor);
+      if (!digitado) { basePix = pr.valor || 0; repasse = !!pr.valor; if (pr.valor) el('a-valor').value = valorCampo(pr.valor); }
       if (!matMexido) { mat = fichaDe(pr.id); desenharMat(); }
       infoRetorno(); infoTaxa();
     };
@@ -739,7 +762,8 @@ function formAtendimento(dados = {}, fila = null) {
       el('a-retorno').value = +b.dataset.prazo ? somaDias(el('a-data').value || hoje(), +b.dataset.prazo) : '';
       infoRetorno();
     });
-    el('a-nome').oninput = infoPac; el('a-valor').oninput = infoTaxa;
+    el('a-nome').oninput = infoPac;
+    el('a-valor').oninput = () => { digitado = true; repasse = false; basePix = proc(el('a-proc').value).valor || numeroDe(el('a-valor').value); infoTaxa(); };
     /* Android: escolhe o contato da agenda do celular (o iPhone não permite isso em apps da web) */
     if (el('a-contato')) el('a-contato').onclick = async () => {
       try {
@@ -1287,6 +1311,17 @@ function posicaoMercado(preco, ref) {
   return '<span class="pilula bom">faixa premium</span>';
 }
 const faixa = ([a, b]) => `${brlCurto(a).replace(',00', '')}–${brlCurto(b).replace(',00', '').replace('R$ ', '')}`;
+const cobrar = (base, pagamento, parcelas, entradaPct = 0) => precoRepassado(base, { pagamento, parcelas, entradaPct }, E.aj.tarifas);
+function tabelaCobrar(base) {
+  if (!(base > 0)) return '<p class="nota">Coloque o seu preço (no Pix) para ver quanto cobrar em cada forma.</p>';
+  const ent = E.aj.tarifas.entradaBoleto ?? 30;
+  const linhas = [['Pix ou dinheiro', base, '']];
+  linhas.push(['Débito', cobrar(base, 'debito', 1), '']);
+  (E.aj.tarifas.credito || []).forEach((_, k) => { const v = cobrar(base, 'credito', k + 1); linhas.push([`Crédito ${k + 1}x`, v, k ? `${k + 1} × ${brl(v / (k + 1))}` : '']); });
+  for (const n of [1, 3, 6]) { const v = cobrar(base, 'boleto', n, ent); linhas.push([`${ent}% no Pix + ${n} boleto${n > 1 ? 's' : ''}`, v, `entrada ${brl(v * ent / 100)} + ${n} × ${brl(v * (1 - ent / 100) / n)}`]); }
+  return `<table class="conta">${linhas.map(([r, v, d]) => `<tr><td>${r}${d ? `<br><small>${d}</small>` : ''}</td><td>${brl(v)}</td></tr>`).join('')}</table>
+    <p class="nota mt">Em todas, você recebe líquido o mesmo que ${brl(base)} no Pix. Ao lançar o atendimento, o valor já vem assim.</p>`;
+}
 const semPreco = p => (p.ficha || []).map(f => insumo(f.insumo)).filter(i => i && !i.excluido && !custoDe(i).valor).map(i => i.nome);
 function telaPrecos() {
   const fx = fixosDoMes(), h = horaAtual(), pr = E.aj.preco, pl = proLaboreMeta();
@@ -1306,7 +1341,7 @@ function telaPrecos() {
         <label class="campo"><span>Lucro que você quer (%)</span><input data-preco="margemPct" inputmode="decimal" value="${String(pr.margemPct).replace('.', ',')}"></label>
         <label class="campo"><span>Imposto sobre o que entra (%)</span><input data-preco="impostoPct" inputmode="decimal" value="${String(pr.impostoPct).replace('.', ',')}"></label>
       </div>
-      <p class="nota">Horas: ex. 6 h por dia × 20 dias = 120. Imposto: pergunte ao contador (no Simples costuma começar em 6%). O lucro que você quer é o que sobra para reinvestir, cursos e reserva.</p>
+      <p class="nota">Os preços são os do Pix. No cartão e no boleto, o app embute a taxa para você receber o mesmo. Horas: ex. 6 h por dia × 20 dias = 120. Imposto: pergunte ao contador (no Simples costuma começar em 6%). O lucro que você quer é o que sobra para reinvestir, cursos e reserva.</p>
     </div>
 
     <div class="secao"><h2>Procedimentos</h2><button class="link" data-acao="editar-proc">＋ Adicionar</button></div>
@@ -1320,7 +1355,8 @@ function telaPrecos() {
           <div><span>Custo</span><b>${brl(c.custo)}</b></div>
         </div>
         <p class="nota">${(p.ficha || []).length || c.material ? `Material ${brl(c.material)}` : 'Sem material na ficha'} · ${p.tempoMin || 0} min de cadeira</p>
-        ${c.preco ? `<p class="nota"><b class="${c.lucroPix >= 0 ? 'positivo' : 'negativo'}">${c.preco >= c.sugerido ? '✓ Seu preço cobre os custos e o lucro.' : c.lucroPix > 0 ? '⚠️ Cobre os custos, mas com menos lucro do que você quer.' : '✗ Seu preço não cobre os custos.'}</b> Você fica com ${brl(c.lucroPix)} no Pix (${pct(c.margemPix)}) e ${brl(c.lucro10x)} em 10x.</p>` : ''}
+        ${c.preco ? `<p class="nota"><b class="${c.lucroPix >= 0 ? 'positivo' : 'negativo'}">${c.preco >= c.sugerido ? '✓ Seu preço cobre os custos e o lucro.' : c.lucroPix > 0 ? '⚠️ Cobre os custos, mas com menos lucro do que você quer.' : '✗ Seu preço não cobre os custos.'}</b> Você fica com ${brl(c.lucroPix)} (${pct(c.margemPix)}).</p>
+        <p class="nota"><b>Cobre:</b> Pix ${brl(c.preco)} · 1x ${brl(cobrar(c.preco, 'credito', 1))} · 5x ${brl(cobrar(c.preco, 'credito', 5))} · 10x ${brl(cobrar(c.preco, 'credito', 10))} <small>(taxa embutida; toque para ver todas)</small></p>` : ''}
         ${ref ? `<p class="nota">Mercado: acessível ${faixa(ref.acessivel)} · premium ${faixa(ref.premium)}</p>` : ''}
         ${semPreco(p).length ? `<p class="nota" style="color:var(--alerta)">⚠️ Falta o preço de ${semPreco(p).map(esc).join(', ')}: lance uma compra no Estoque.</p>` : ''}
       </button>`;
@@ -1356,6 +1392,7 @@ ACOES['editar-proc'] = d => {
       <select id="r-ficha-add" class="mt"><option value="">＋ Incluir insumo</option>${insumos().map(i => `<option value="${i.id}">${esc(i.nome)} (${esc(i.unidade)})</option>`).join('')}</select></div>
     <label class="campo campo-valor"><span>Outros materiais por atendimento (R$)</span><input id="r-extra" inputmode="decimal" value="${valorCampo(p.materialExtra || '')}" placeholder="luva, gaze, anestésico tópico…"></label>
     <div class="conta-mini" id="r-calc"></div>
+    <div class="campo"><span>Quanto cobrar em cada forma de pagamento</span><div class="conta-mini" id="r-cobrar"></div></div>
     <label class="campo"><span>Retorno em quantos dias</span><input id="r-dias" inputmode="numeric" value="${p.retornoDias}">
       <div class="opcoes mt">${prazos.map(([n, t]) => `<button type="button" class="chip" data-dias="${n}">${t}</button>`).join('')}</div></label>
     <div class="botoes"><button class="btn primario" id="r-salvar">Salvar</button></div>
@@ -1368,15 +1405,16 @@ ACOES['editar-proc'] = d => {
     const atual = () => ({ ...p, valor: numeroDe($('#r-valor', f).value), tempoMin: parseInt($('#r-tempo', f).value) || 0, ficha, materialExtra: numeroDe($('#r-extra', f).value) });
     const calc = () => {
       const c = precoDe(atual());
+      $('#r-cobrar', f).innerHTML = tabelaCobrar(c.preco);
       $('#r-calc', f).innerHTML = `<table class="conta">
         <tr><td>Material</td><td>${brl(c.material)}</td></tr>
         <tr><td>Hora clínica × ${atual().tempoMin || 0} min</td><td>${brl(c.tempo)}</td></tr>
         <tr class="total"><td>Custo do atendimento</td><td>${brl(c.custo)}</td></tr>
         <tr><td>Preço mínimo (empata)</td><td>${brl(c.minimo)}</td></tr>
         <tr><td><b>Mínimo para ${String(E.aj.preco.margemPct).replace('.', ',')}% de lucro</b> <small>(Pix)</small></td><td><b>${brl(c.sugerido)}</b></td></tr>
-        <tr><td>Mínimo para o mesmo lucro em 10x</td><td>${brl(c.sugerido10x)}</td></tr>
+
         ${c.preco ? `<tr class="total"><td>Com o seu preço, sobra</td><td class="${c.lucroPix >= 0 ? 'positivo' : 'negativo'}">${brl(c.lucroPix)} <small>Pix</small></td></tr>
-        <tr><td></td><td class="${c.lucro10x >= 0 ? 'positivo' : 'negativo'}">${brl(c.lucro10x)} <small>10x</small></td></tr>` : ''}</table>`;
+` : ''}</table>`;
     };
     const desenharFicha = () => {
       $('#r-ficha', f).innerHTML = ficha.length ? ficha.map((x, k) => {
