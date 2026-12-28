@@ -1316,10 +1316,11 @@ function telaPrecos() {
         <div class="preco-topo"><strong>${ICONE_AREA[p.area]} ${esc(p.nome)}</strong>${posicaoMercado(c.preco, ref)}</div>
         <div class="preco-grade">
           <div><span>Seu preço</span><b>${c.preco ? brl(c.preco) : '—'}</b></div>
-          <div><span>Sugerido no Pix</span><b>${c.sugerido ? brl(c.sugerido) : '—'}</b></div>
+          <div><span>Mínimo p/ ${String(E.aj.preco.margemPct).replace('.', ',')}% de lucro</span><b>${c.sugerido ? brl(c.sugerido) : '—'}</b></div>
           <div><span>Custo</span><b>${brl(c.custo)}</b></div>
         </div>
-        <p class="nota">${(p.ficha || []).length || c.material ? `Material ${brl(c.material)}` : 'Sem material na ficha'} · ${p.tempoMin || 0} min de cadeira${c.preco ? ` · sobra ${brl(c.lucroPix)} no Pix, ${brl(c.lucro10x)} em 10x` : ''}</p>
+        <p class="nota">${(p.ficha || []).length || c.material ? `Material ${brl(c.material)}` : 'Sem material na ficha'} · ${p.tempoMin || 0} min de cadeira</p>
+        ${c.preco ? `<p class="nota"><b class="${c.lucroPix >= 0 ? 'positivo' : 'negativo'}">${c.preco >= c.sugerido ? '✓ Seu preço cobre os custos e o lucro.' : c.lucroPix > 0 ? '⚠️ Cobre os custos, mas com menos lucro do que você quer.' : '✗ Seu preço não cobre os custos.'}</b> Você fica com ${brl(c.lucroPix)} no Pix (${pct(c.margemPix)}) e ${brl(c.lucro10x)} em 10x.</p>` : ''}
         ${ref ? `<p class="nota">Mercado: acessível ${faixa(ref.acessivel)} · premium ${faixa(ref.premium)}</p>` : ''}
         ${semPreco(p).length ? `<p class="nota" style="color:var(--alerta)">⚠️ Falta o preço de ${semPreco(p).map(esc).join(', ')}: lance uma compra no Estoque.</p>` : ''}
       </button>`;
@@ -1372,8 +1373,8 @@ ACOES['editar-proc'] = d => {
         <tr><td>Hora clínica × ${atual().tempoMin || 0} min</td><td>${brl(c.tempo)}</td></tr>
         <tr class="total"><td>Custo do atendimento</td><td>${brl(c.custo)}</td></tr>
         <tr><td>Preço mínimo (empata)</td><td>${brl(c.minimo)}</td></tr>
-        <tr><td><b>Sugerido no Pix</b> <small>(${String(E.aj.preco.margemPct).replace('.', ',')}% de lucro)</small></td><td><b>${brl(c.sugerido)}</b></td></tr>
-        <tr><td>Sugerido em 10x no cartão</td><td>${brl(c.sugerido10x)}</td></tr>
+        <tr><td><b>Mínimo para ${String(E.aj.preco.margemPct).replace('.', ',')}% de lucro</b> <small>(Pix)</small></td><td><b>${brl(c.sugerido)}</b></td></tr>
+        <tr><td>Mínimo para o mesmo lucro em 10x</td><td>${brl(c.sugerido10x)}</td></tr>
         ${c.preco ? `<tr class="total"><td>Com o seu preço, sobra</td><td class="${c.lucroPix >= 0 ? 'positivo' : 'negativo'}">${brl(c.lucroPix)} <small>Pix</small></td></tr>
         <tr><td></td><td class="${c.lucro10x >= 0 ? 'positivo' : 'negativo'}">${brl(c.lucro10x)} <small>10x</small></td></tr>` : ''}</table>`;
     };
